@@ -279,7 +279,7 @@ async def scan_market_job(manual_chat_id=None):
                        f"• Gợi ý TP / SL: {tp_sl}\n"
                        f"• Gợi ý vốn (500$): `{cap_advice}`\n\nPhân tích:\n{r_txt}")
                 short_sym = sym.replace("-USDT-SWAP", "")
-                short_mode = mode
+                short_mode = mode[0]
                 cb = f"O|{short_sym}|{short_mode}|{round(min_px, 4)}|{round(max_px, 4)}|{grids}"
                 kb = [[InlineKeyboardButton("✅ Đã mở bot này trên OKX (Lưu theo dõi)", callback_data=cb)]]
                 await tg_app.bot.send_message(chat_id=CHAT_ID, text=msg, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
@@ -288,7 +288,7 @@ async def scan_market_job(manual_chat_id=None):
             print(f"Lỗi {sym}: {e}")
 
     if manual_chat_id and ranking:
-        ranking.sort(key=lambda x: x, reverse=True)
+        ranking.sort(key=lambda x: x[0], reverse=True)
         top_lines = ["🏆 **TOP 5 ĐIỂM AI CAO NHẤT HIỆN TẠI:**\n"]
         for sc, sy, sec, md, px, mn, mx, gr in ranking[:5]:
             icon = "🟢" if sc >= 75 else "🟡"
@@ -305,7 +305,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     c = conn.cursor()
 
     try:
-        if parts == "O":
+        if parts[0] == "O":
             _, short_sym, short_mode, min_px, max_px, grids = parts
             full_sym = f"{short_sym}-USDT-SWAP"
             mode_map = {"T": "Trung tính (Neutral)", "L": "Long Grid", "S": "Short Grid"}
@@ -318,77 +318,17 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await query.edit_message_text(text=query.message.text + f"\n\n📌 ĐÃ LƯU THEO DÕI (ID #{gid}) — Đã ghim lưu trữ vĩnh viễn.")
             await sync_to_pinned_message()
 
-        elif parts == "C":
-            gid = int(parts)
+        elif parts[0] == "C":
+            gid = int(parts[1])
             c.execute("UPDATE active_grids SET status = 'CLOSED' WHERE id = ?", (gid,))
             conn.commit()
             await query.edit_message_text(text=f"🛑 Đã đánh dấu ĐÓNG Bot lưới #{gid}. Đã cập nhật Tin nhắn Ghim.")
             await sync_to_pinned_message()
 
-        elif parts == "SCAN_NOW":
+        elif parts[0] == "SCAN_NOW":
             await query.edit_message_text(text="⏳ Đang quét dữ liệu trực tiếp từ OKX, vui lòng chờ khoảng 5 giây...")
             await scan_market_job(manual_chat_id=query.message.chat_id)
     except Exception as e:
         print(f"Lỗi nút bấm: {e}")
     finally:
         conn.close()
-
-async def daily_health_check():
-    conn = sqlite3.connect(DB_FILE)
-    bots = conn.execute("SELECT id, symbol, mode, min_px, max_px FROM active_grids WHERE status = 'RUNNING'").fetchall()
-    conn.close()
-    for gid, sym, mode, min_px, max_px in bots:
-        try:
-            sector_name, _ = get_sector_info(sym)
-            data = calculate_indicators(fetch_okx_data(sym, bar=TIMEFRAME))
-            pos_pct = round((data["close"] - min_px) / (max_px - min_px) * 100, 1)
-            warns = []
-            if pos_pct <= 10 or pos_pct >= 90: warns.append(f"Giá sát biên lưới ({pos_pct}%)")
-            if data["adx"] > 28: warns.append(f"ADX tăng mạnh ({data['adx']})")
-            if abs(data["rci_26"]) > 75: warns.append(f"RCI26 căng cực độ ({data['rci_26']})")
-
-            status = "🔴 NÊN ĐÓNG BOT" if warns else "🟢 TIẾP TỤC GIỮ BOT"
-            detail = "\n".join([f"  ⚠️ {w}" for w in warns]) if warns else "  ✅ Các chỉ số vẫn an toàn."
-            rep = (f"📊 **BÁO CÁO HÀNG NGÀY (ID #{gid})**\n• Cặp: `{sym}` ({sector_name}) | {mode}\n"
-                   f"• Khuyến nghị: **{status}**\n• Giá: `{data['close']}` (Vị trí: {pos_pct}%)\n"
-                   f"• Chỉ số: ADX `{data['adx']}` | RCI26 `{data['rci_26']}`\n\nĐánh giá:\n{detail}")
-            kb = [[InlineKeyboardButton("🛑 Đã đóng bot này trên OKX", callback_data=f"C|{gid}")]]
-            await tg_app.bot.send_message(chat_id=CHAT_ID, text=rep, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
-        except Exception as e:
-            print(f"Lỗi kiểm tra #{gid}: {e}")
-
-async def main():
-    keep_alive()
-    tg_app.add_handler(CommandHandler("start", help_command))
-    tg_app.add_handler(CommandHandler("help", help_command))
-    tg_app.add_handler(CommandHandler("status", status_command))
-    tg_app.add_handler(CommandHandler("grid", grid_command))
-    tg_app.add_handler(CommandHandler("list", list_symbols_command))
-    tg_app.add_handler(CommandHandler("add", add_symbol_command))
-    tg_app.add_handler(CallbackQueryHandler(button_callback))
-
-    await tg_app.initialize()
-    await restore_from_pinned_message()
-    try:
-        await tg_app.bot.set_my_commands([
-            ("status", "Kiểm tra bot đang chạy & Quét Top 5"),
-            ("grid", "Phân tích thông số 1 mã (VD: /grid GE)"),
-            ("list", "Xem danh sách mã đang theo dõi"),
-            ("add", "Thêm mã mới (VD: /add LLY)"),
-            ("help", "Xem hướng dẫn sử dụng chi tiết")
-        ])
-    except Exception as e:
-        print(f"Bỏ qua lỗi set menu tạm thời: {e}")
-
-    await tg_app.start()
-    await tg_app.updater.start_polling()
-    scheduler.add_job(scan_market_job, 'cron', minute=1)
-    scheduler.add_job(daily_health_check, 'cron', hour=8, minute=0)
-    scheduler.start()
-    print("🚀 AI Săn Kèo & Quản Lý Bot 24/7 đã khởi động thành công!")
-    await scan_market_job()
-    while True:
-        await asyncio.sleep(3600)
-
-if __name__ == "__main__":
-    asyncio.run(main())
