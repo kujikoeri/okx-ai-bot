@@ -9,25 +9,25 @@ from telegram.ext import Application, CallbackQueryHandler, CommandHandler, Cont
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from indicators import fetch_okx_data, calculate_indicators, evaluate_grid_signal
 from okx_favorites import get_okx_favorites
+from okx_trader import create_contract_grid, stop_contract_grid, OKX_DEMO_MODE
 
-# ==========================================
-# ĐIỀN THÔNG TIN TELEGRAM CỦA BẠN VÀO ĐÂY
-# ==========================================
-# Không viết cứng Token vào code để an toàn khi mở Public GitHub
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "9234814913:AAF5_vnBsTTi6MzlyYBy-MBWGwIpjaZzrTA")
 CHAT_ID = os.environ.get("CHAT_ID", "575685140")
 DB_FILE = "okx_ai_grid.db"
 TIMEFRAME = "1H"
 
+# CẤU HÌNH VỐN & ĐÒN BẨY MẶC ĐỊNH CHO MỖI LỆNH MỞ TỰ ĐỘNG
+DEFAULT_MARGIN = 60.0  # 100 USDT / bot
+DEFAULT_LEVER = 3       # Đòn bẩy 3x
+
 tg_app = Application.builder().token(TELEGRAM_TOKEN).build()
 scheduler = AsyncIOScheduler(timezone="Asia/Ho_Chi_Minh")
 
-# Máy chủ web mini giúp Render không cho bot ngủ đông
 class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
         self.end_headers()
-        self.wfile.write(b"OKX AI Bot is running 24/7!")
+        self.wfile.write(b"OKX AI Auto-Trader is running 24/7!")
     def log_message(self, format, *args):
         pass
 
@@ -39,7 +39,7 @@ def keep_alive():
 def init_db():
     conn = sqlite3.connect(DB_FILE)
     conn.execute('''CREATE TABLE IF NOT EXISTS active_grids (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT, symbol TEXT, mode TEXT,
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, algo_id TEXT, symbol TEXT, mode TEXT,
                     min_px REAL, max_px REAL, grids INTEGER, created_at TEXT, status TEXT)''')
     conn.commit()
     conn.close()
@@ -47,57 +47,57 @@ def init_db():
 init_db()
 
 async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    env_label = "🧪 DEMO (Tiền ảo)" if OKX_DEMO_MODE == "1" else "💰 LIVE (Tiền thật)"
     conn = sqlite3.connect(DB_FILE)
-    bots = conn.execute("SELECT id, symbol, mode, min_px, max_px, grids, created_at FROM active_grids WHERE status = 'RUNNING'").fetchall()
+    bots = conn.execute("SELECT id, algo_id, symbol, mode, min_px, max_px, grids, created_at FROM active_grids WHERE status = 'RUNNING'").fetchall()
     conn.close()
 
     if not bots:
-        msg = "📭 **HIỆN TẠI KHÔNG CÓ BOT LƯỚI NÀO ĐANG THEO DÕI.**\n\nBấm nút bên dưới để AI quét tìm kèo mới ngay lập tức:"
+        msg = f"⚙️ Chế độ giao dịch: **{env_label}**\n📭 **HIỆN KHÔNG CÓ BOT LƯỚI NÀO ĐANG CHẠY.**"
         kb = [[InlineKeyboardButton("🔍 Quét nhanh thị trường ngay", callback_data="SCAN_NOW")]]
         await update.message.reply_text(msg, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
         return
 
-    await update.message.reply_text(f"📋 **DANH SÁCH {len(bots)} BOT LƯỚI ĐANG CHẠY:**", parse_mode="Markdown")
-    for gid, sym, mode, min_px, max_px, grids, created_at in bots:
+    await update.message.reply_text(f"⚙️ Chế độ: **{env_label}**\n📋 **DANH SÁCH {len(bots)} BOT LƯỚI ĐANG CHẠY:**", parse_mode="Markdown")
+    for gid, algo_id, sym, mode, min_px, max_px, grids, created_at in bots:
         try:
             data = calculate_indicators(fetch_okx_data(sym, bar=TIMEFRAME))
             pos_pct = round((data["close"] - min_px) / (max_px - min_px) * 100, 1)
-            info = (f"🔹 **Bot #{gid} — `{sym}`**\n"
+            info = (f"🔹 **Bot #{gid} — `{sym}`** (OKX ID: `{algo_id}`)\n"
                     f"• Chế độ: {mode} ({grids} lưới)\n"
                     f"• Biên độ: `{min_px}` ➔ `{max_px}`\n"
                     f"• Giá hiện tại: `{data['close']}` (Vị trí: **{pos_pct}%**)\n"
-                    f"• Chỉ số: ADX `{data['adx']}` | RCI26 `{data['rci_26']}`\n"
-                    f"• Mở lúc: {created_at}")
-            kb = [[InlineKeyboardButton(f"🛑 Đánh dấu đã đóng Bot #{gid}", callback_data=f"C|{gid}")]]
+                    f"• Chỉ số: ADX `{data['adx']}` | RCI26 `{data['rci_26']}`")
+            kb = [[InlineKeyboardButton(f"🛑 Dừng Bot #{gid} trên OKX ngay", callback_data=f"C|{gid}")]]
             await update.message.reply_text(info, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
         except Exception as e:
             await update.message.reply_text(f"⚠️ Lỗi tải dữ liệu Bot #{gid} ({sym}): {e}")
 
     kb_scan = [[InlineKeyboardButton("🔍 Quét nhanh thị trường ngay", callback_data="SCAN_NOW")]]
-    await update.message.reply_text("Bạn muốn kiểm tra cơ hội mới ngay lúc này?", reply_markup=InlineKeyboardMarkup(kb_scan))
+    await update.message.reply_text("Kiểm tra cơ hội mới ngay lúc này?", reply_markup=InlineKeyboardMarkup(kb_scan))
 async def scan_market_job(manual_chat_id=None):
     print(f"[{datetime.now().strftime('%H:%M:%S')}] Đang quét dữ liệu từ OKX...")
     symbols = get_okx_favorites()
     ranking = []
+    env_tag = "[DEMO]" if OKX_DEMO_MODE == "1" else "[LIVE]"
 
     for sym in symbols:
         try:
             data = calculate_indicators(fetch_okx_data(sym, bar=TIMEFRAME))
             score, mode, min_px, max_px, grids, reasons = evaluate_grid_signal(data)
             ranking.append((score, sym, mode, data["close"], min_px, max_px, grids))
-            print(f"  -> {sym}: Điểm AI = {score}/100 | {mode} | Giá: {data['close']}")
 
             if score >= 75:
                 r_txt = "\n".join([f"  - {r}" for r in reasons])
-                msg = (f"🟢 **TÍN HIỆU MỞ BOT LƯỚI OKX**\n"
+                msg = (f"🟢 **TÍN HIỆU MỞ BOT LƯỚI OKX {env_tag}**\n"
                        f"• Cặp: `{sym}` ({TIMEFRAME}) | Điểm AI: **{score}/100**\n"
                        f"• Chế độ: **{mode}** | Giá: `{data['close']}`\n"
                        f"• Biên độ: `{min_px}` -> `{max_px}` ({grids} lưới)\n"
-                       f"• Open Interest: `{data['oi_val']:,.0f}`\n\nPhân tích:\n{r_txt}")
+                       f"• Vốn cấu hình: `{DEFAULT_MARGIN} USDT` (Đòn bẩy `{DEFAULT_LEVER}x`)\n\nPhân tích:\n{r_txt}")
                 short_sym = sym.replace("-USDT-SWAP", "")
                 short_mode = mode[0]
-                cb = f"O|{short_sym}|{short_mode}|{round(min_px, 2)}|{round(max_px, 2)}|{grids}"
-                kb = [[InlineKeyboardButton("✅ Đã vào lệnh trên OKX", callback_data=cb)]]
+                cb = f"O|{short_sym}|{short_mode}|{round(min_px, 4)}|{round(max_px, 4)}|{grids}"
+                kb = [[InlineKeyboardButton(f"🚀 Mở Bot Tự Động ({int(DEFAULT_MARGIN)}$ - {DEFAULT_LEVER}x)", callback_data=cb)]]
                 await tg_app.bot.send_message(chat_id=CHAT_ID, text=msg, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
             await asyncio.sleep(0.1)
         except Exception as e:
@@ -105,7 +105,7 @@ async def scan_market_job(manual_chat_id=None):
 
     if manual_chat_id and ranking:
         ranking.sort(key=lambda x: x[0], reverse=True)
-        top_lines = ["🏆 **TOP 5 ĐIỂM AI CAO NHẤT HIỆN TẠI:**\n"]
+        top_lines = [f"🏆 **TOP 5 ĐIỂM AI CAO NHẤT {env_tag}:**\n"]
         for sc, sy, md, px, mn, mx, gr in ranking[:5]:
             icon = "🟢" if sc >= 75 else "🟡"
             top_lines.append(f"{icon} `{sy}`: **{sc}/100** ({md})\n   └ Giá: `{px}` | Biên: `{mn}` - `{mx}` ({gr} lưới)")
@@ -127,18 +127,30 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             mode_map = {"T": "Trung tính (Neutral)", "L": "Long Grid", "S": "Short Grid"}
             full_mode = mode_map.get(short_mode, "Trung tính (Neutral)")
 
-            c.execute("INSERT INTO active_grids (symbol, mode, min_px, max_px, grids, created_at, status) VALUES (?,?,?,?,?,?,'RUNNING')",
-                      (full_sym, full_mode, float(min_px), float(max_px), int(grids), datetime.now().strftime("%Y-%m-%d %H:%M")))
-            gid = c.lastrowid
-            conn.commit()
-            new_text = query.message.text + f"\n\n📌 ĐÃ LƯU THEO DÕI (ID #{gid})"
-            await query.edit_message_text(text=new_text)
+            await query.edit_message_text(text=query.message.text + "\n\n⏳ Đang gửi lệnh mở Bot Lưới lên OKX...")
+            ok, result = create_contract_grid(full_sym, full_mode, float(min_px), float(max_px), int(grids), DEFAULT_MARGIN, DEFAULT_LEVER)
+
+            if ok:
+                c.execute("INSERT INTO active_grids (algo_id, symbol, mode, min_px, max_px, grids, created_at, status) VALUES (?,?,?,?,?,?,?,'RUNNING')",
+                          (str(result), full_sym, full_mode, float(min_px), float(max_px), int(grids), datetime.now().strftime("%Y-%m-%d %H:%M")))
+                gid = c.lastrowid
+                conn.commit()
+                await query.edit_message_text(text=query.message.text + f"\n\n✅ ĐÃ MỞ BOT THÀNH CÔNG TRÊN OKX!\n• ID Nội bộ: #{gid} | OKX AlgoID: {result}")
+            else:
+                await query.edit_message_text(text=query.message.text + f"\n\n❌ LỖI MỞ BOT OKX: {result}")
 
         elif parts[0] == "C":
             gid = int(parts[1])
-            c.execute("UPDATE active_grids SET status = 'CLOSED' WHERE id = ?", (gid,))
-            conn.commit()
-            await query.edit_message_text(text=f"🛑 Đã đánh dấu ĐÓNG Bot lưới #{gid}. Ngừng theo dõi.")
+            row = c.execute("SELECT algo_id, symbol FROM active_grids WHERE id = ?", (gid,)).fetchone()
+            if row:
+                algo_id, sym = row
+                ok, msg_stop = stop_contract_grid(sym, algo_id)
+                if ok:
+                    c.execute("UPDATE active_grids SET status = 'CLOSED' WHERE id = ?", (gid,))
+                    conn.commit()
+                    await query.edit_message_text(text=f"🛑 Đã DỪNG & CHỐT VỊ THẾ Bot #{gid} ({sym}) trên OKX thành công!")
+                else:
+                    await query.edit_message_text(text=f"⚠️ Lỗi khi dừng Bot #{gid} trên OKX: {msg_stop}")
 
         elif parts[0] == "SCAN_NOW":
             await query.edit_message_text(text="⏳ Đang quét dữ liệu trực tiếp từ OKX, vui lòng chờ khoảng 5 giây...")
@@ -150,9 +162,9 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def daily_health_check():
     conn = sqlite3.connect(DB_FILE)
-    bots = conn.execute("SELECT id, symbol, mode, min_px, max_px FROM active_grids WHERE status = 'RUNNING'").fetchall()
+    bots = conn.execute("SELECT id, algo_id, symbol, mode, min_px, max_px FROM active_grids WHERE status = 'RUNNING'").fetchall()
     conn.close()
-    for gid, sym, mode, min_px, max_px in bots:
+    for gid, algo_id, sym, mode, min_px, max_px in bots:
         try:
             data = calculate_indicators(fetch_okx_data(sym, bar=TIMEFRAME))
             pos_pct = round((data["close"] - min_px) / (max_px - min_px) * 100, 1)
@@ -166,7 +178,7 @@ async def daily_health_check():
             rep = (f"📊 **BÁO CÁO HÀNG NGÀY (ID #{gid})**\n• Cặp: `{sym}` ({mode})\n"
                    f"• Khuyến nghị: **{status}**\n• Giá: `{data['close']}` (Vị trí: {pos_pct}%)\n"
                    f"• Chỉ số: ADX `{data['adx']}` | RCI26 `{data['rci_26']}`\n\nĐánh giá:\n{detail}")
-            kb = [[InlineKeyboardButton("🛑 Đã đóng bot này trên OKX", callback_data=f"C|{gid}")]]
+            kb = [[InlineKeyboardButton("🛑 Dừng & Chốt Bot này trên OKX ngay", callback_data=f"C|{gid}")]]
             await tg_app.bot.send_message(chat_id=CHAT_ID, text=rep, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
         except Exception as e:
             print(f"Lỗi kiểm tra #{gid}: {e}")
@@ -181,7 +193,7 @@ async def main():
     scheduler.add_job(scan_market_job, 'cron', minute=1)
     scheduler.add_job(daily_health_check, 'cron', hour=8, minute=0)
     scheduler.start()
-    print("🚀 Bot AI Tín hiệu OKX (Chế độ 24/7 Cloud) đã khởi động thành công!")
+    print("🚀 Bot AI Auto-Trader OKX (24/7 Cloud) đã khởi động thành công!")
     await scan_market_job()
     while True:
         await asyncio.sleep(3600)
