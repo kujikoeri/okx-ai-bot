@@ -24,10 +24,10 @@ def fetch_okx_data(symbol: str, bar: str = "1H", limit: int = 120) -> pd.DataFra
     try:
         url_oi = f"{BASE_URL}/api/v5/rubik/stat/contracts/open-interest-volume"
         inst_family = symbol.replace("-SWAP", "")
-        res_oi = requests.get(url_oi, params={"ccy": inst_family.split("-")[0], "period": bar}, timeout=5).json()
+        res_oi = requests.get(url_oi, params={"ccy": inst_family.split("-"), "period": bar}, timeout=5).json()
         if res_oi.get("code") == "0" and len(res_oi.get("data", [])) >= 2:
-            oi_now = float(res_oi["data"][0][1])
-            oi_prev = float(res_oi["data"][1][1])
+            oi_now = float(res_oi["data"])
+            oi_prev = float(res_oi["data"])
             df["oi_change"] = ((oi_now - oi_prev) / oi_prev) * 100 if oi_prev > 0 else 0.0
         else:
             df["oi_change"] = 0.0
@@ -116,10 +116,10 @@ def evaluate_grid_signal(data: dict) -> tuple:
     oi_change = data["oi_change"]
 
     reasons = []
-    # 1. Điểm gốc từ mô hình AI XGBoost (đo độ ổn định của cấu trúc nến)
+    # 1. Điểm gốc từ mô hình AI XGBoost
     if ai_model is not None:
         features = np.array([[adx, bb_width, rci_9, rci_26, rci_52, cvd_slope, oi_change]])
-        prob = float(ai_model.predict_proba(features)[0][1])
+        prob = float(ai_model.predict_proba(features))
         base_score = int(round(prob * 100))
     else:
         base_score = 50
@@ -127,33 +127,31 @@ def evaluate_grid_signal(data: dict) -> tuple:
     score = base_score
     mode = "Trung tính (Neutral)"
 
-    # 2. PHÂN LOẠI CHIẾN LƯỢC: ĐI NGANG (NEUTRAL) HAY CÓ SÓNG (LONG / SHORT GRID)
+    # 2. PHÂN LOẠI CHIẾN LƯỢC & CHẤM ĐIỂM PHÂN HÓA
     if adx < 22:
-        # Kịch bản A: Thị trường đi ngang -> Ưu tiên Neutral Grid
         mode = "Trung tính (Neutral)"
-        score = min(100, base_score + 12)
+        score = min(98, base_score + 10)
         reasons.append(f"AI gốc: {base_score}% | ADX thấp ({adx} < 22): Thị trường đi ngang lý tưởng cho lưới Trung tính.")
         if -45 <= rci_26 <= 45:
-            score = min(100, score + 5)
+            score = min(98, score + 4)
             reasons.append(f"RCI26 cân bằng ({rci_26}): Giá dao động đều quanh trục giữa.")
 
     elif adx >= 24:
-        # Kịch bản B: Thị trường có xu hướng rõ rệt -> Săn kèo Long Grid hoặc Short Grid
         if (rci_26 < -45 and rci_9 > rci_26) or (rci_52 > 20 and rci_9 > 0 and cvd_slope > 0):
             mode = "Long Grid"
-            trend_bonus = 20 if adx <= 38 else 12
+            trend_bonus = 14 if adx <= 38 else 8
             if cvd_slope > 0:
-                trend_bonus += 8
-            score = min(100, max(base_score, 52) + trend_bonus)
+                trend_bonus += 5
+            score = min(98, max(base_score, 52) + trend_bonus)
             reasons.append(f"🔥 Tín hiệu SÓNG TĂNG (ADX {adx}): Phù hợp mở Long Grid.")
             reasons.append(f"RCI9 ({rci_9}) / RCI26 ({rci_26}) xác nhận lực mua, CVD dương ({cvd_slope}).")
 
         elif (rci_26 > 45 and rci_9 < rci_26) or (rci_52 < -20 and rci_9 < 0 and cvd_slope < 0):
             mode = "Short Grid"
-            trend_bonus = 20 if adx <= 38 else 12
+            trend_bonus = 14 if adx <= 38 else 8
             if cvd_slope < 0:
-                trend_bonus += 8
-            score = min(100, max(base_score, 52) + trend_bonus)
+                trend_bonus += 5
+            score = min(98, max(base_score, 52) + trend_bonus)
             reasons.append(f"❄️ Tín hiệu SÓNG GIẢM (ADX {adx}): Phù hợp mở Short Grid.")
             reasons.append(f"RCI9 ({rci_9}) / RCI26 ({rci_26}) xác nhận lực bán, CVD âm ({cvd_slope}).")
 
