@@ -129,11 +129,15 @@ async def restore_from_pinned_message():
     except Exception as e:
         print(f"Không có dữ liệu khôi phục từ tin nhắn ghim: {e}")
 
+
 class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
         self.end_headers()
         self.wfile.write(b"OKX AI Grid Advisor is running 24/7!")
+    def do_HEAD(self):
+        self.send_response(200)
+        self.end_headers()
     def log_message(self, format, *args):
         pass
 
@@ -173,7 +177,7 @@ async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if not bots:
         msg = "📭 **HIỆN KHÔNG CÓ BOT LƯỚI NÀO ĐANG THEO DÕI.**\n\nBấm nút bên dưới để AI quét tìm kèo mới ngay:"
-        kb = [[InlineKeyboardButton("🔍 Quét nhanh thị trường ngay", callback_data="SCAN_NOW")]]
+        kb = [[InlineKeyboardButton("⚡ Quét nhanh thị trường ngay", callback_data="SCAN_NOW")]]
         await update.message.reply_text(msg, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
         return
 
@@ -182,7 +186,8 @@ async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         try:
             sector_name, _ = get_sector_info(sym)
             tp_sl = get_tp_sl_text(mode, min_px, max_px)
-            data = calculate_indicators(fetch_okx_data(sym, bar=TIMEFRAME))
+            raw_df = await asyncio.to_thread(fetch_okx_data, sym, TIMEFRAME)
+            data = calculate_indicators(raw_df)
             pos_pct = round((data["close"] - min_px) / (max_px - min_px) * 100, 1)
             info = (f"🔹 **Bot #{gid} — `{sym}`** ({sector_name})\n"
                     f"• Chế độ: {mode} ({grids} lưới)\n"
@@ -196,7 +201,7 @@ async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except Exception as e:
             await update.message.reply_text(f"⚠️ Lỗi tải dữ liệu Bot #{gid} ({sym}): {e}")
 
-    kb_scan = [[InlineKeyboardButton("🔍 Quét nhanh thị trường ngay", callback_data="SCAN_NOW")]]
+    kb_scan = [[InlineKeyboardButton("⚡ Quét nhanh thị trường ngay", callback_data="SCAN_NOW")]]
     await update.message.reply_text("Kiểm tra cơ hội mới ngay lúc này?", reply_markup=InlineKeyboardMarkup(kb_scan))
 
 async def grid_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -211,7 +216,8 @@ async def grid_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     wait_msg = await update.message.reply_text(f"⏳ Đang phân tích thông số lưới cho `{sym}`...", parse_mode="Markdown")
     try:
-        data = calculate_indicators(fetch_okx_data(sym, bar=TIMEFRAME))
+        raw_df = await asyncio.to_thread(fetch_okx_data, sym, TIMEFRAME)
+        data = calculate_indicators(raw_df)
         score, mode, min_px, max_px, grids, reasons = evaluate_grid_signal(data)
         tp_sl = get_tp_sl_text(mode, min_px, max_px)
         r_txt = "\n".join([f"  - {r}" for r in reasons])
@@ -261,8 +267,8 @@ async def list_symbols_command(update: Update, context: ContextTypes.DEFAULT_TYP
         lines.append(f"• `{s}` — {sec_name}")
     await update.message.reply_text(f"📋 **DANH SÁCH {len(symbols)} MÃ ĐANG QUÉT TỰ ĐỘNG:**\n\n" + "\n".join(lines), parse_mode="Markdown")
 
+
 async def analyze_one_symbol(sym: str, sem: asyncio.Semaphore):
-    """Tải và phân tích 1 mã song song trong luồng riêng"""
     async with sem:
         try:
             sector_name, cap_advice = get_sector_info(sym)
@@ -287,9 +293,9 @@ async def analyze_one_symbol(sym: str, sem: asyncio.Semaphore):
             return {"ok": False}
 
 async def scan_market_job(manual_chat_id=None):
-    print(f"[{datetime.now().strftime('%H:%M:%S')}] Đang quét song song 45 mã từ OKX...")
+    print(f"[{datetime.now().strftime('%H:%M:%S')}] Đang quét song song dữ liệu từ OKX...")
     symbols = get_okx_favorites()
-    sem = asyncio.Semaphore(10)  # Chạy đồng thời 10 luồng để không bị OKX chặn IP
+    sem = asyncio.Semaphore(10)
 
     tasks = [analyze_one_symbol(sym, sem) for sym in symbols]
     results = await asyncio.gather(*tasks)
@@ -425,7 +431,7 @@ async def main():
     scheduler.add_job(scan_market_job, 'cron', minute=1)
     scheduler.add_job(daily_health_check, 'cron', hour=8, minute=0)
     scheduler.start()
-    print("🚀 AI Săn Kèo & Quản Lý Bot 24/7 (Chế độ Quét Song Song) đã sẵn sàng!")
+    print("🚀 AI Săn Kèo & Quản Lý Bot 24/7 (Bản Hoàn Chỉnh) đã sẵn sàng!")
     await scan_market_job()
     while True:
         await asyncio.sleep(3600)
