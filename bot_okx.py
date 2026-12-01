@@ -88,14 +88,15 @@ async def sync_to_pinned_message():
         conn.close()
 
         lines = ["📌 **BẢNG THEO DÕI BOT LƯỚI OKX (LƯU TRỮ MÂY)**\n"]
+        raw_data = []
         if not bots:
             lines.append("📭 Hiện chưa có bot nào đang mở.")
         else:
             for gid, sym, mode, min_px, max_px, grids, created_at in bots:
                 sec, _ = get_sector_info(sym)
                 lines.append(f"• `#{gid}` | `{sym}` ({sec}) | {mode} | `{min_px}`-`{max_px}` ({grids}L)")
+                raw_data.append({"id": gid, "s": sym, "m": mode, "mn": min_px, "mx": max_px, "g": grids, "t": created_at})
 
-        raw_data = [{"id": b, "s": b, "m": b, "mn": b, "mx": b, "g": b, "t": b} for b in bots]
         lines.append("\nSYNC_DB:" + json.dumps(raw_data, separators=(",", ":")))
         full_text = "\n".join(lines)
 
@@ -114,8 +115,8 @@ async def restore_from_pinned_message():
         chat = await tg_app.bot.get_chat(CHAT_ID)
         pinned = chat.pinned_message
         if pinned and pinned.text and "SYNC_DB:" in pinned.text:
-            json_str = pinned.text.split("SYNC_DB:").strip()
-            items = json.loads(json_str)
+            _, after_tag = pinned.text.split("SYNC_DB:", 1)
+            items = json.loads(after_tag.strip())
             if items:
                 conn = sqlite3.connect(DB_FILE)
                 conn.execute("DELETE FROM active_grids")
@@ -199,11 +200,12 @@ async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("Kiểm tra cơ hội mới ngay lúc này?", reply_markup=InlineKeyboardMarkup(kb_scan))
 
 async def grid_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not context.args:
+    first_arg = next(iter(context.args or []), "")
+    if not first_arg:
         await update.message.reply_text("⚠️ Vui lòng nhập tên mã. Ví dụ: `/grid GE` hoặc `/grid XAU`", parse_mode="Markdown")
         return
 
-    raw_sym = context.args.upper().strip()
+    raw_sym = first_arg.upper().strip()
     sym = raw_sym if raw_sym.endswith("-USDT-SWAP") else f"{raw_sym}-USDT-SWAP"
     sector_name, cap_advice = get_sector_info(sym)
 
@@ -225,7 +227,7 @@ async def grid_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                f"• Gợi ý vốn (500$): `{cap_advice}`\n\nPhân tích:\n{r_txt}")
 
         short_sym = sym.replace("-USDT-SWAP", "")
-        short_mode = mode
+        short_mode = next(iter(mode), "T")
         cb = f"O|{short_sym}|{short_mode}|{round(min_px, 4)}|{round(max_px, 4)}|{grids}"
         kb = [[InlineKeyboardButton("✅ Đã mở bot này trên OKX (Lưu theo dõi)", callback_data=cb)]]
 
@@ -234,10 +236,11 @@ async def grid_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await wait_msg.edit_text(text=f"❌ Không tìm thấy mã `{sym}` hoặc lỗi dữ liệu OKX: {e}", parse_mode="Markdown")
 
 async def add_symbol_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not context.args:
+    first_arg = next(iter(context.args or []), "")
+    if not first_arg:
         await update.message.reply_text("⚠️ Nhập tên mã cần thêm. Ví dụ: `/add LLY`", parse_mode="Markdown")
         return
-    raw_sym = context.args.upper().strip()
+    raw_sym = first_arg.upper().strip()
     sym = raw_sym if raw_sym.endswith("-USDT-SWAP") else f"{raw_sym}-USDT-SWAP"
     sector_name, _ = get_sector_info(sym)
     
@@ -252,8 +255,11 @@ async def add_symbol_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
 async def list_symbols_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     symbols = get_okx_favorites()
-    formatted = "\n".join([f"• `{s}` — {get_sector_info(s)}" for s in symbols])
-    await update.message.reply_text(f"📋 **DANH SÁCH {len(symbols)} MÃ ĐANG QUÉT TỰ ĐỘNG:**\n\n{formatted}", parse_mode="Markdown")
+    lines = []
+    for s in symbols:
+        sec_name, _ = get_sector_info(s)
+        lines.append(f"• `{s}` — {sec_name}")
+    await update.message.reply_text(f"📋 **DANH SÁCH {len(symbols)} MÃ ĐANG QUÉT TỰ ĐỘNG:**\n\n" + "\n".join(lines), parse_mode="Markdown")
 
 async def scan_market_job(manual_chat_id=None):
     print(f"[{datetime.now().strftime('%H:%M:%S')}] Đang quét dữ liệu từ OKX...")
@@ -278,7 +284,7 @@ async def scan_market_job(manual_chat_id=None):
                        f"• Gợi ý TP / SL: {tp_sl}\n"
                        f"• Gợi ý vốn (500$): `{cap_advice}`\n\nPhân tích:\n{r_txt}")
                 short_sym = sym.replace("-USDT-SWAP", "")
-                short_mode = mode
+                short_mode = next(iter(mode), "T")
                 cb = f"O|{short_sym}|{short_mode}|{round(min_px, 4)}|{round(max_px, 4)}|{grids}"
                 kb = [[InlineKeyboardButton("✅ Đã mở bot này trên OKX (Lưu theo dõi)", callback_data=cb)]]
                 await tg_app.bot.send_message(chat_id=CHAT_ID, text=msg, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
@@ -287,7 +293,7 @@ async def scan_market_job(manual_chat_id=None):
             print(f"Lỗi {sym}: {e}")
 
     if manual_chat_id and ranking:
-        ranking.sort(key=lambda x: x, reverse=True)
+        ranking.sort(reverse=True)
         top_lines = ["🏆 **TOP 5 ĐIỂM AI CAO NHẤT HIỆN TẠI:**\n"]
         for sc, sy, sec, md, px, mn, mx, gr in ranking[:5]:
             icon = "🟢" if sc >= 75 else "🟡"
@@ -299,13 +305,13 @@ async def scan_market_job(manual_chat_id=None):
 async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
-    parts = query.data.split("|")
+    data_str = query.data or ""
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
 
     try:
-        if parts == "O":
-            _, short_sym, short_mode, min_px, max_px, grids = parts
+        if data_str.startswith("O|"):
+            _, short_sym, short_mode, min_px, max_px, grids = data_str.split("|")
             full_sym = f"{short_sym}-USDT-SWAP"
             mode_map = {"T": "Trung tính (Neutral)", "L": "Long Grid", "S": "Short Grid"}
             full_mode = mode_map.get(short_mode, "Trung tính (Neutral)")
@@ -317,14 +323,15 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await query.edit_message_text(text=query.message.text + f"\n\n📌 ĐÃ LƯU THEO DÕI (ID #{gid}) — Đã ghim lưu trữ vĩnh viễn.")
             await sync_to_pinned_message()
 
-        elif parts == "C":
-            gid = int(parts)
+        elif data_str.startswith("C|"):
+            _, gid_str = data_str.split("|")
+            gid = int(gid_str)
             c.execute("UPDATE active_grids SET status = 'CLOSED' WHERE id = ?", (gid,))
             conn.commit()
             await query.edit_message_text(text=f"🛑 Đã đánh dấu ĐÓNG Bot lưới #{gid}. Đã cập nhật Tin nhắn Ghim.")
             await sync_to_pinned_message()
 
-        elif parts == "SCAN_NOW":
+        elif data_str == "SCAN_NOW":
             await query.edit_message_text(text="⏳ Đang quét dữ liệu trực tiếp từ OKX, vui lòng chờ khoảng 5 giây...")
             await scan_market_job(manual_chat_id=query.message.chat_id)
     except Exception as e:
