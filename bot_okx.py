@@ -87,25 +87,25 @@ async def sync_to_pinned_message():
         bots = conn.execute("SELECT id, symbol, mode, min_px, max_px, grids, created_at FROM active_grids WHERE status = 'RUNNING'").fetchall()
         conn.close()
 
-        lines = ["📌 **BẢNG THEO DÕI BOT LƯỚI OKX (LƯU TRỮ MÂY)**\n"]
+        lines = ["📌 <b>BẢNG THEO DÕI BOT LƯỚI OKX (LƯU TRỮ MÂY)</b>\n"]
         raw_data = []
         if not bots:
             lines.append("📭 Hiện chưa có bot nào đang mở.")
         else:
             for gid, sym, mode, min_px, max_px, grids, created_at in bots:
                 sec, _ = get_sector_info(sym)
-                lines.append(f"• `#{gid}` | `{sym}` ({sec}) | {mode} | `{min_px}`-`{max_px}` ({grids}L)")
+                lines.append(f"• <code>#{gid}</code> | <code>{sym}</code> ({sec}) | {mode} | <code>{min_px}</code>-<code>{max_px}</code> ({grids}L)")
                 raw_data.append({"id": gid, "s": sym, "m": mode, "mn": min_px, "mx": max_px, "g": grids, "t": created_at})
 
-        lines.append("\nSYNC_DB:" + json.dumps(raw_data, separators=(",", ":")))
+        lines.append("\n<code>SYNC_DB:" + json.dumps(raw_data, separators=(",", ":")) + "</code>")
         full_text = "\n".join(lines)
 
         chat = await tg_app.bot.get_chat(CHAT_ID)
         pinned = chat.pinned_message
         if pinned and pinned.text and "SYNC_DB:" in pinned.text:
-            await tg_app.bot.edit_message_text(chat_id=CHAT_ID, message_id=pinned.message_id, text=full_text, parse_mode="Markdown")
+            await tg_app.bot.edit_message_text(chat_id=CHAT_ID, message_id=pinned.message_id, text=full_text, parse_mode="HTML")
         else:
-            sent = await tg_app.bot.send_message(chat_id=CHAT_ID, text=full_text, parse_mode="Markdown")
+            sent = await tg_app.bot.send_message(chat_id=CHAT_ID, text=full_text, parse_mode="HTML")
             await tg_app.bot.pin_chat_message(chat_id=CHAT_ID, message_id=sent.message_id, disable_notification=True)
     except Exception as e:
         print(f"Lỗi đồng bộ tin nhắn ghim: {e}")
