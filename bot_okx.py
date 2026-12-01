@@ -17,7 +17,7 @@ DB_FILE = "okx_ai_grid.db"
 TIMEFRAME = "1H"
 
 # CẤU HÌNH VỐN & ĐÒN BẨY MẶC ĐỊNH CHO MỖI LỆNH MỞ TỰ ĐỘNG
-DEFAULT_MARGIN = 60.0  # 100 USDT / bot
+DEFAULT_MARGIN = 100.0  # 100 USDT / bot
 DEFAULT_LEVER = 3       # Đòn bẩy 3x
 
 tg_app = Application.builder().token(TELEGRAM_TOKEN).build()
@@ -75,6 +75,36 @@ async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     kb_scan = [[InlineKeyboardButton("🔍 Quét nhanh thị trường ngay", callback_data="SCAN_NOW")]]
     await update.message.reply_text("Kiểm tra cơ hội mới ngay lúc này?", reply_markup=InlineKeyboardMarkup(kb_scan))
+
+async def grid_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not context.args:
+        await update.message.reply_text("⚠️ Vui lòng nhập tên mã. Ví dụ: `/grid GE` hoặc `/grid ETH`", parse_mode="Markdown")
+        return
+
+    raw_sym = context.args[0].upper().strip()
+    sym = raw_sym if raw_sym.endswith("-USDT-SWAP") else f"{raw_sym}-USDT-SWAP"
+    env_tag = "[DEMO]" if OKX_DEMO_MODE == "1" else "[LIVE]"
+
+    wait_msg = await update.message.reply_text(f"⏳ Đang phân tích thông số lưới cho `{sym}`...", parse_mode="Markdown")
+    try:
+        data = calculate_indicators(fetch_okx_data(sym, bar=TIMEFRAME))
+        score, mode, min_px, max_px, grids, reasons = evaluate_grid_signal(data)
+        r_txt = "\n".join([f"  - {r}" for r in reasons])
+
+        msg = (f"🎯 **MỞ BOT LƯỚI THỦ CÔNG {env_tag}**\n"
+               f"• Cặp: `{sym}` ({TIMEFRAME}) | Điểm AI: **{score}/100**\n"
+               f"• Chế độ: **{mode}** | Giá: `{data['close']}`\n"
+               f"• Biên độ: `{min_px}` -> `{max_px}` ({grids} lưới)\n"
+               f"• Vốn cấu hình: `{DEFAULT_MARGIN} USDT` (Đòn bẩy `{DEFAULT_LEVER}x`)\n\nPhân tích:\n{r_txt}")
+
+        short_sym = sym.replace("-USDT-SWAP", "")
+        short_mode = mode[0]
+        cb = f"O|{short_sym}|{short_mode}|{round(min_px, 4)}|{round(max_px, 4)}|{grids}"
+        kb = [[InlineKeyboardButton(f"🚀 Mở Bot Tự Động ({int(DEFAULT_MARGIN)}$ - {DEFAULT_LEVER}x)", callback_data=cb)]]
+
+        await wait_msg.edit_text(text=msg, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
+    except Exception as e:
+        await wait_msg.edit_text(text=f"❌ Không tìm thấy mã `{sym}` hoặc lỗi dữ liệu OKX: {e}", parse_mode="Markdown")
 async def scan_market_job(manual_chat_id=None):
     print(f"[{datetime.now().strftime('%H:%M:%S')}] Đang quét dữ liệu từ OKX...")
     symbols = get_okx_favorites()
@@ -186,6 +216,7 @@ async def daily_health_check():
 async def main():
     keep_alive()
     tg_app.add_handler(CommandHandler("status", status_command))
+    tg_app.add_handler(CommandHandler("grid", grid_command))
     tg_app.add_handler(CallbackQueryHandler(button_callback))
     await tg_app.initialize()
     await tg_app.start()
