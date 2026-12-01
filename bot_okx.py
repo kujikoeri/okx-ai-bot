@@ -15,7 +15,6 @@ CHAT_ID = os.environ.get("CHAT_ID", "575685140")
 DB_FILE = "okx_ai_grid.db"
 TIMEFRAME = "1H"
 
-# BỘ PHÂN LOẠI NHÓM NGÀNH & GỢI Ý VỐN CHO TÀI KHOẢN 500$
 SECTOR_MAP = {
     # 1. Crypto
     "BTC": ("🪙 Crypto", "50–60$ | Đòn bẩy 3x"),
@@ -88,9 +87,18 @@ def get_sector_info(symbol: str) -> tuple:
     base = symbol.replace("-USDT-SWAP", "").upper()
     return SECTOR_MAP.get(base, ("🌐 Tài sản khác", "50$ | Đòn bẩy 2x"))
 
+def get_tp_sl_text(mode: str, min_px: float, max_px: float) -> str:
+    sl_low = round(min_px * 0.978, 4)
+    sl_high = round(max_px * 1.022, 4)
+    if mode == "Long Grid":
+        return f"TP Trên `{round(max_px, 4)}` (hoặc lời +2.5$) | SL Dưới `{sl_low}`"
+    elif mode == "Short Grid":
+        return f"TP Dưới `{round(min_px, 4)}` (hoặc lời +2.5$) | SL Trên `{sl_high}`"
+    else:
+        return f"TP lời `+2.0$ ~ +3.0$` | SL Dưới `{sl_low}` / SL Trên `{sl_high}`"
+
 tg_app = Application.builder().token(TELEGRAM_TOKEN).build()
 scheduler = AsyncIOScheduler(timezone="Asia/Ho_Chi_Minh")
-
 class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
@@ -119,7 +127,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "📖 **HƯỚNG DẪN SỬ DỤNG TRỢ LÝ AI BOT LƯỚI OKX**\n\n"
         "1️⃣ **Các lệnh điều khiển nhanh:**\n"
         "• `/status` — Xem danh sách bot đang theo dõi & bấm nút quét nhanh Top 5 thị trường.\n"
-        "• `/grid <MÃ>` — Phân tích & lấy thông số biên độ cho 1 mã bất kỳ ngay lập tức (Ví dụ: `/grid GE`, `/grid XAU`, `/grid NVDA`).\n"
+        "• `/grid <MÃ>` — Phân tích & lấy thông số biên độ + TP/SL cho 1 mã bất kỳ (Ví dụ: `/grid GE`, `/grid XAU`).\n"
         "• `/list` — Xem toàn bộ danh sách các mã AI đang tự động quét.\n"
         "• `/add <MÃ>` — Thêm nhanh một mã mới vào danh sách quét (Ví dụ: `/add LLY`).\n"
         "• `/help` — Hiển thị lại bảng hướng dẫn này.\n\n"
@@ -144,11 +152,13 @@ async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     for gid, sym, mode, min_px, max_px, grids, created_at in bots:
         try:
             sector_name, _ = get_sector_info(sym)
+            tp_sl = get_tp_sl_text(mode, min_px, max_px)
             data = calculate_indicators(fetch_okx_data(sym, bar=TIMEFRAME))
             pos_pct = round((data["close"] - min_px) / (max_px - min_px) * 100, 1)
             info = (f"🔹 **Bot #{gid} — `{sym}`** ({sector_name})\n"
                     f"• Chế độ: {mode} ({grids} lưới)\n"
                     f"• Biên độ: `{min_px}` ➔ `{max_px}`\n"
+                    f"• TP / SL: {tp_sl}\n"
                     f"• Giá hiện tại: `{data['close']}` (Vị trí: **{pos_pct}%**)\n"
                     f"• Chỉ số: ADX `{data['adx']}` | RCI26 `{data['rci_26']}`\n"
                     f"• Mở lúc: {created_at}")
@@ -165,7 +175,7 @@ async def grid_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("⚠️ Vui lòng nhập tên mã. Ví dụ: `/grid GE` hoặc `/grid XAU`", parse_mode="Markdown")
         return
 
-    raw_sym = context.args[0].upper().strip()
+    raw_sym = context.args.upper().strip()
     sym = raw_sym if raw_sym.endswith("-USDT-SWAP") else f"{raw_sym}-USDT-SWAP"
     sector_name, cap_advice = get_sector_info(sym)
 
@@ -173,6 +183,7 @@ async def grid_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         data = calculate_indicators(fetch_okx_data(sym, bar=TIMEFRAME))
         score, mode, min_px, max_px, grids, reasons = evaluate_grid_signal(data)
+        tp_sl = get_tp_sl_text(mode, min_px, max_px)
         r_txt = "\n".join([f"  - {r}" for r in reasons])
 
         msg = (f"🎯 **THÔNG SỐ LƯỚI GỢI Ý**\n"
@@ -182,21 +193,23 @@ async def grid_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                f"• Giá thấp nhất: `{round(min_px, 4)}`\n"
                f"• Giá cao nhất: `{round(max_px, 4)}`\n"
                f"• Số lưới: `{grids}` (hoặc `35–45` với vốn 50$)\n"
+               f"• Gợi ý TP / SL: {tp_sl}\n"
                f"• Gợi ý vốn (500$): `{cap_advice}`\n\nPhân tích:\n{r_txt}")
 
         short_sym = sym.replace("-USDT-SWAP", "")
-        short_mode = mode[0]
+        short_mode = mode
         cb = f"O|{short_sym}|{short_mode}|{round(min_px, 4)}|{round(max_px, 4)}|{grids}"
         kb = [[InlineKeyboardButton("✅ Đã mở bot này trên OKX (Lưu theo dõi)", callback_data=cb)]]
 
         await wait_msg.edit_text(text=msg, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
     except Exception as e:
         await wait_msg.edit_text(text=f"❌ Không tìm thấy mã `{sym}` hoặc lỗi dữ liệu OKX: {e}", parse_mode="Markdown")
+
 async def add_symbol_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args:
         await update.message.reply_text("⚠️ Nhập tên mã cần thêm. Ví dụ: `/add LLY`", parse_mode="Markdown")
         return
-    raw_sym = context.args[0].upper().strip()
+    raw_sym = context.args.upper().strip()
     sym = raw_sym if raw_sym.endswith("-USDT-SWAP") else f"{raw_sym}-USDT-SWAP"
     sector_name, _ = get_sector_info(sym)
     
@@ -211,9 +224,8 @@ async def add_symbol_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
 async def list_symbols_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     symbols = get_okx_favorites()
-    formatted = "\n".join([f"• `{s}` — {get_sector_info(s)[0]}" for s in symbols])
+    formatted = "\n".join([f"• `{s}` — {get_sector_info(s)}" for s in symbols])
     await update.message.reply_text(f"📋 **DANH SÁCH {len(symbols)} MÃ ĐANG QUÉT TỰ ĐỘNG:**\n\n{formatted}", parse_mode="Markdown")
-
 async def scan_market_job(manual_chat_id=None):
     print(f"[{datetime.now().strftime('%H:%M:%S')}] Đang quét dữ liệu từ OKX...")
     symbols = get_okx_favorites()
@@ -227,15 +239,17 @@ async def scan_market_job(manual_chat_id=None):
             ranking.append((score, sym, sector_name, mode, data["close"], round(min_px, 4), round(max_px, 4), grids))
 
             if score >= 75:
+                tp_sl = get_tp_sl_text(mode, min_px, max_px)
                 r_txt = "\n".join([f"  - {r}" for r in reasons])
                 msg = (f"🟢 **TÍN HIỆU MỞ BOT LƯỚI OKX**\n"
                        f"• Cặp: `{sym}` ({TIMEFRAME}) | Điểm AI: **{score}/100**\n"
                        f"• Nhóm ngành: **{sector_name}**\n"
                        f"• Chế độ: **{mode}** | Giá: `{data['close']}`\n"
                        f"• Biên độ: `{round(min_px, 4)}` -> `{round(max_px, 4)}` ({grids} lưới)\n"
+                       f"• Gợi ý TP / SL: {tp_sl}\n"
                        f"• Gợi ý vốn (500$): `{cap_advice}`\n\nPhân tích:\n{r_txt}")
                 short_sym = sym.replace("-USDT-SWAP", "")
-                short_mode = mode[0]
+                short_mode = mode
                 cb = f"O|{short_sym}|{short_mode}|{round(min_px, 4)}|{round(max_px, 4)}|{grids}"
                 kb = [[InlineKeyboardButton("✅ Đã mở bot này trên OKX (Lưu theo dõi)", callback_data=cb)]]
                 await tg_app.bot.send_message(chat_id=CHAT_ID, text=msg, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
@@ -244,7 +258,7 @@ async def scan_market_job(manual_chat_id=None):
             print(f"Lỗi {sym}: {e}")
 
     if manual_chat_id and ranking:
-        ranking.sort(key=lambda x: x[0], reverse=True)
+        ranking.sort(key=lambda x: x, reverse=True)
         top_lines = ["🏆 **TOP 5 ĐIỂM AI CAO NHẤT HIỆN TẠI:**\n"]
         for sc, sy, sec, md, px, mn, mx, gr in ranking[:5]:
             icon = "🟢" if sc >= 75 else "🟡"
@@ -261,7 +275,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     c = conn.cursor()
 
     try:
-        if parts[0] == "O":
+        if parts == "O":
             _, short_sym, short_mode, min_px, max_px, grids = parts
             full_sym = f"{short_sym}-USDT-SWAP"
             mode_map = {"T": "Trung tính (Neutral)", "L": "Long Grid", "S": "Short Grid"}
@@ -273,13 +287,13 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             conn.commit()
             await query.edit_message_text(text=query.message.text + f"\n\n📌 ĐÃ LƯU THEO DÕI (ID #{gid}) — Sẽ báo cáo sức khỏe lúc 08:00 sáng hàng ngày.")
 
-        elif parts[0] == "C":
-            gid = int(parts[1])
+        elif parts == "C":
+            gid = int(parts)
             c.execute("UPDATE active_grids SET status = 'CLOSED' WHERE id = ?", (gid,))
             conn.commit()
             await query.edit_message_text(text=f"🛑 Đã đánh dấu ĐÓNG Bot lưới #{gid}. Ngừng theo dõi.")
 
-        elif parts[0] == "SCAN_NOW":
+        elif parts == "SCAN_NOW":
             await query.edit_message_text(text="⏳ Đang quét dữ liệu trực tiếp từ OKX, vui lòng chờ khoảng 5 giây...")
             await scan_market_job(manual_chat_id=query.message.chat_id)
     except Exception as e:
