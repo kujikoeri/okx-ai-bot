@@ -83,8 +83,8 @@ def stop_contract_grid(symbol: str, algo_id: str) -> tuple:
         "algoOrdType": "contract_grid",
         "stopType": "1"
     }]
-    res = _send_signed_request("POST", "/api/v5/tradingBot/grid/stop-order-algo", payload)
-    if res.get("code") == "0":
-        return True, "Đã dừng bot và đóng vị thế trên OKX"
-    err_msg = res["data"][0].get("sMsg", res.get("msg")) if res.get("data") else res.get("msg")
-    return False, err_msg
+    res = _send_signed_request("POST", "/api/v5/tradingBot/grid/order-algo", payload)
+    if res.get("code") == "0" and res.get("data"):
+        return True, res["data"]["algoId"]
+    # In chi tiết toàn bộ mã lỗi của OKX để chẩn đoán chính xác
+    return False, f"Code: {res.get('code')} | Data: {res.get('data')} | Msg: {res.get('msg')}"
