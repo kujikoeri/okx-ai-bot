@@ -17,8 +17,8 @@ DB_FILE = "okx_ai_grid.db"
 TIMEFRAME = "1H"
 
 # CẤU HÌNH VỐN & ĐÒN BẨY MẶC ĐỊNH CHO MỖI LỆNH MỞ TỰ ĐỘNG
-DEFAULT_MARGIN = 100.0  # 100 USDT / bot
-DEFAULT_LEVER = 3       # Đòn bẩy 3x
+DEFAULT_MARGIN = 20  # 20 USDT / bot
+DEFAULT_LEVER = 2       # Đòn bẩy 2x
 
 tg_app = Application.builder().token(TELEGRAM_TOKEN).build()
 scheduler = AsyncIOScheduler(timezone="Asia/Ho_Chi_Minh")
