@@ -1,0 +1,28 @@
+AAPL-USDT-SWAP
+# 1. Crypto Top (Giao dịch 24/7)
+BTC-USDT-SWAP
+ETH-USDT-SWAP
+SOL-USDT-SWAP
+LINK-USDT-SWAP
+
+# 2. Chỉ số chứng khoán Mỹ (Thay thế cho việc ôm 11 mã Big Tech đồng pha)
+US100-USDT-SWAP
+US500-USDT-SWAP
+
+# 3. Cổ phiếu Công nghệ / Bán dẫn đầu ngành (Biến động mạnh nhất)
+NVDA-USDT-SWAP
+TSLA-USDT-SWAP
+TSM-USDT-SWAP
+
+# 4. Hàng hóa & Năng lượng (Lệch pha hoàn toàn với Cổ phiếu & Crypto)
+XAU-USDT-SWAP
+CL-USDT-SWAP
+
+# 5. Tài chính, Công nghiệp & Bán lẻ (Phòng thủ, đi ngang cực bền)
+JPM-USDT-SWAP
+GE-USDT-SWAP
+WMT-USDT-SWAP
+
+# 6. Y tế & Dược phẩm (Độc lập với chu kỳ công nghệ)
+LLY-USDT-SWAP
+ISRG-USDT-SWAP

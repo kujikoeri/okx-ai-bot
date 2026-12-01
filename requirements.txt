@@ -1,0 +1,8 @@
+pandas
+numpy
+requests
+python-telegram-bot
+apscheduler
+xgboost
+scikit-learn
+joblib
