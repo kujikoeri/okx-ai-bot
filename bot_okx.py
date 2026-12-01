@@ -261,36 +261,69 @@ async def list_symbols_command(update: Update, context: ContextTypes.DEFAULT_TYP
         lines.append(f"• `{s}` — {sec_name}")
     await update.message.reply_text(f"📋 **DANH SÁCH {len(symbols)} MÃ ĐANG QUÉT TỰ ĐỘNG:**\n\n" + "\n".join(lines), parse_mode="Markdown")
 
-async def scan_market_job(manual_chat_id=None):
-    print(f"[{datetime.now().strftime('%H:%M:%S')}] Đang quét dữ liệu từ OKX...")
-    symbols = get_okx_favorites()
-    ranking = []
-
-    for sym in symbols:
+async def analyze_one_symbol(sym: str, sem: asyncio.Semaphore):
+    """Tải và phân tích 1 mã song song trong luồng riêng"""
+    async with sem:
         try:
             sector_name, cap_advice = get_sector_info(sym)
-            data = calculate_indicators(fetch_okx_data(sym, bar=TIMEFRAME))
+            raw_df = await asyncio.to_thread(fetch_okx_data, sym, TIMEFRAME)
+            data = calculate_indicators(raw_df)
             score, mode, min_px, max_px, grids, reasons = evaluate_grid_signal(data)
-            ranking.append((score, sym, sector_name, mode, data["close"], round(min_px, 4), round(max_px, 4), grids))
-
-            if score >= 75:
-                tp_sl = get_tp_sl_text(mode, min_px, max_px)
-                r_txt = "\n".join([f"  - {r}" for r in reasons])
-                msg = (f"🟢 **TÍN HIỆU MỞ BOT LƯỚI OKX**\n"
-                       f"• Cặp: `{sym}` ({TIMEFRAME}) | Điểm AI: **{score}/100**\n"
-                       f"• Nhóm ngành: **{sector_name}**\n"
-                       f"• Chế độ: **{mode}** | Giá: `{data['close']}`\n"
-                       f"• Biên độ: `{round(min_px, 4)}` -> `{round(max_px, 4)}` ({grids} lưới)\n"
-                       f"• Gợi ý TP / SL: {tp_sl}\n"
-                       f"• Gợi ý vốn (500$): `{cap_advice}`\n\nPhân tích:\n{r_txt}")
-                short_sym = sym.replace("-USDT-SWAP", "")
-                short_mode = next(iter(mode), "T")
-                cb = f"O|{short_sym}|{short_mode}|{round(min_px, 4)}|{round(max_px, 4)}|{grids}"
-                kb = [[InlineKeyboardButton("✅ Đã mở bot này trên OKX (Lưu theo dõi)", callback_data=cb)]]
-                await tg_app.bot.send_message(chat_id=CHAT_ID, text=msg, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
-            await asyncio.sleep(0.1)
+            return {
+                "ok": True,
+                "score": score,
+                "sym": sym,
+                "sector": sector_name,
+                "cap_advice": cap_advice,
+                "mode": mode,
+                "close": data["close"],
+                "min_px": round(min_px, 4),
+                "max_px": round(max_px, 4),
+                "grids": grids,
+                "reasons": reasons,
+            }
         except Exception as e:
             print(f"Lỗi {sym}: {e}")
+            return {"ok": False}
+
+async def scan_market_job(manual_chat_id=None):
+    print(f"[{datetime.now().strftime('%H:%M:%S')}] Đang quét song song 45 mã từ OKX...")
+    symbols = get_okx_favorites()
+    sem = asyncio.Semaphore(10)  # Chạy đồng thời 10 luồng để không bị OKX chặn IP
+
+    tasks = [analyze_one_symbol(sym, sem) for sym in symbols]
+    results = await asyncio.gather(*tasks)
+
+    ranking = []
+    for res in results:
+        if not res.get("ok"):
+            continue
+        score = res["score"]
+        sym = res["sym"]
+        sector_name = res["sector"]
+        mode = res["mode"]
+        close_px = res["close"]
+        min_px = res["min_px"]
+        max_px = res["max_px"]
+        grids = res["grids"]
+
+        ranking.append((score, sym, sector_name, mode, close_px, min_px, max_px, grids))
+
+        if score >= 75:
+            tp_sl = get_tp_sl_text(mode, min_px, max_px)
+            r_txt = "\n".join([f"  - {r}" for r in res["reasons"]])
+            msg = (f"🟢 **TÍN HIỆU MỞ BOT LƯỚI OKX**\n"
+                   f"• Cặp: `{sym}` ({TIMEFRAME}) | Điểm AI: **{score}/100**\n"
+                   f"• Nhóm ngành: **{sector_name}**\n"
+                   f"• Chế độ: **{mode}** | Giá: `{close_px}`\n"
+                   f"• Biên độ: `{min_px}` -> `{max_px}` ({grids} lưới)\n"
+                   f"• Gợi ý TP / SL: {tp_sl}\n"
+                   f"• Gợi ý vốn (500$): `{res['cap_advice']}`\n\nPhân tích:\n{r_txt}")
+            short_sym = sym.replace("-USDT-SWAP", "")
+            short_mode = next(iter(mode), "T")
+            cb = f"O|{short_sym}|{short_mode}|{min_px}|{max_px}|{grids}"
+            kb = [[InlineKeyboardButton("✅ Đã mở bot này trên OKX (Lưu theo dõi)", callback_data=cb)]]
+            await tg_app.bot.send_message(chat_id=CHAT_ID, text=msg, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
 
     if manual_chat_id and ranking:
         ranking.sort(reverse=True)
@@ -300,7 +333,7 @@ async def scan_market_job(manual_chat_id=None):
             top_lines.append(f"{icon} `{sy}` ({sec}): **{sc}/100** ({md})\n   └ Giá: `{px}` | Biên: `{mn}` - `{mx}` ({gr} lưới)")
         await tg_app.bot.send_message(chat_id=manual_chat_id, text="\n".join(top_lines), parse_mode="Markdown")
 
-    print("✅ Hoàn tất lượt quét!\n")
+    print("✅ Hoàn tất lượt quét song song!\n")
 
 async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
@@ -332,7 +365,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await sync_to_pinned_message()
 
         elif data_str == "SCAN_NOW":
-            await query.edit_message_text(text="⏳ Đang quét dữ liệu trực tiếp từ OKX, vui lòng chờ khoảng 5 giây...")
+            await query.edit_message_text(text="⚡ Đang quét song song 45 mã trên OKX, chỉ mất 2–3 giây...")
             await scan_market_job(manual_chat_id=query.message.chat_id)
     except Exception as e:
         print(f"Lỗi nút bấm: {e}")
@@ -346,7 +379,8 @@ async def daily_health_check():
     for gid, sym, mode, min_px, max_px in bots:
         try:
             sector_name, _ = get_sector_info(sym)
-            data = calculate_indicators(fetch_okx_data(sym, bar=TIMEFRAME))
+            raw_df = await asyncio.to_thread(fetch_okx_data, sym, TIMEFRAME)
+            data = calculate_indicators(raw_df)
             pos_pct = round((data["close"] - min_px) / (max_px - min_px) * 100, 1)
             warns = []
             if pos_pct <= 10 or pos_pct >= 90: warns.append(f"Giá sát biên lưới ({pos_pct}%)")
@@ -391,7 +425,7 @@ async def main():
     scheduler.add_job(scan_market_job, 'cron', minute=1)
     scheduler.add_job(daily_health_check, 'cron', hour=8, minute=0)
     scheduler.start()
-    print("🚀 AI Săn Kèo & Quản Lý Bot 24/7 đã khởi động thành công!")
+    print("🚀 AI Săn Kèo & Quản Lý Bot 24/7 (Chế độ Quét Song Song) đã sẵn sàng!")
     await scan_market_job()
     while True:
         await asyncio.sleep(3600)
