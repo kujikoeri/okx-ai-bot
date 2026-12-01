@@ -10,8 +10,8 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from indicators import fetch_okx_data, calculate_indicators, evaluate_grid_signal
 from okx_favorites import get_okx_favorites
 
-TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "9234814913:AAF5_vnBsTTi6MzlyYBy-MBWGwIpjaZzrTA")
-CHAT_ID = os.environ.get("CHAT_ID", "575685140")
+TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
+CHAT_ID = os.environ.get("CHAT_ID", "")
 DB_FILE = "okx_ai_grid.db"
 TIMEFRAME = "1H"
 
@@ -40,6 +40,24 @@ def init_db():
     conn.close()
 
 init_db()
+
+async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    help_text = (
+        "📖 **HƯỚNG DẪN SỬ DỤNG TRỢ LÝ AI BOT LƯỚI OKX**\n\n"
+        "1️⃣ **Các lệnh điều khiển nhanh:**\n"
+        "• `/status` — Xem danh sách bot đang theo dõi & bấm nút quét nhanh Top 5 thị trường.\n"
+        "• `/grid <MÃ>` — Phân tích & lấy thông số biên độ cho 1 mã bất kỳ ngay lập tức (Ví dụ: `/grid GE`, `/grid XAU`, `/grid ETH`).\n"
+        "• `/list` — Xem toàn bộ danh sách các mã AI đang tự động quét.\n"
+        "• `/add <MÃ>` — Thêm nhanh một mã mới vào danh sách quét (Ví dụ: `/add NVDA`).\n"
+        "• `/help` — Hiển thị lại bảng hướng dẫn này.\n\n"
+        "2️⃣ **Lịch trình tự động 24/7:**\n"
+        "• **Mỗi đầu giờ (phút thứ 01):** AI tự quét toàn bộ danh mục. Nếu có kèo đạt **≥ 75 điểm (🟢)**, bot sẽ tự gửi thông số kèm nút lưu theo dõi.\n"
+        "• **08:00 sáng hàng ngày:** Tự động kiểm tra sức khỏe các bot bạn đã lưu theo dõi và khuyến nghị nên giữ hay đóng bot.\n\n"
+        "3️⃣ **Quy tắc quản lý rủi ro khuyên dùng:**\n"
+        "• Ưu tiên đòn bẩy thấp **2x – 3x** để đảm bảo an toàn biên độ.\n"
+        "• Khi mở bot trên app OKX, hãy bấm nút **✅ Đã mở bot này trên OKX** trong tin nhắn Telegram để AI bắt đầu giám sát hàng ngày."
+    )
+    await update.message.reply_text(help_text, parse_mode="Markdown")
 
 async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     conn = sqlite3.connect(DB_FILE)
@@ -100,6 +118,27 @@ async def grid_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await wait_msg.edit_text(text=msg, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
     except Exception as e:
         await wait_msg.edit_text(text=f"❌ Không tìm thấy mã `{sym}` hoặc lỗi dữ liệu OKX: {e}", parse_mode="Markdown")
+
+async def add_symbol_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not context.args:
+        await update.message.reply_text("⚠️ Nhập tên mã cần thêm. Ví dụ: `/add NVDA`", parse_mode="Markdown")
+        return
+    raw_sym = context.args[0].upper().strip()
+    sym = raw_sym if raw_sym.endswith("-USDT-SWAP") else f"{raw_sym}-USDT-SWAP"
+    
+    current = get_okx_favorites()
+    if sym in current:
+        await update.message.reply_text(f"ℹ️ Mã `{sym}` đã có sẵn trong danh sách theo dõi.", parse_mode="Markdown")
+        return
+        
+    with open("favorites.txt", "a", encoding="utf-8") as f:
+        f.write(f"\n{sym}")
+    await update.message.reply_text(f"✅ Đã thêm `{sym}` vào danh sách quét tự động!\n*(Lưu ý: Để lưu vĩnh viễn qua các lần Render khởi động lại, hãy cập nhật thêm vào `favorites.txt` trên GitHub)*.", parse_mode="Markdown")
+
+async def list_symbols_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    symbols = get_okx_favorites()
+    formatted = "\n".join([f"• `{s}`" for s in symbols])
+    await update.message.reply_text(f"📋 **DANH SÁCH {len(symbols)} MÃ ĐANG QUÉT TỰ ĐỘNG:**\n\n{formatted}", parse_mode="Markdown")
 async def scan_market_job(manual_chat_id=None):
     print(f"[{datetime.now().strftime('%H:%M:%S')}] Đang quét dữ liệu từ OKX...")
     symbols = get_okx_favorites()
@@ -196,10 +235,22 @@ async def daily_health_check():
 
 async def main():
     keep_alive()
+    tg_app.add_handler(CommandHandler("start", help_command))
+    tg_app.add_handler(CommandHandler("help", help_command))
     tg_app.add_handler(CommandHandler("status", status_command))
     tg_app.add_handler(CommandHandler("grid", grid_command))
+    tg_app.add_handler(CommandHandler("list", list_symbols_command))
+    tg_app.add_handler(CommandHandler("add", add_symbol_command))
     tg_app.add_handler(CallbackQueryHandler(button_callback))
+
     await tg_app.initialize()
+    await tg_app.bot.set_my_commands([
+        ("status", "Kiểm tra bot đang chạy & Quét Top 5"),
+        ("grid", "Phân tích thông số 1 mã (VD: /grid GE)"),
+        ("list", "Xem danh sách mã đang theo dõi"),
+        ("add", "Thêm mã mới (VD: /add NVDA)"),
+        ("help", "Xem hướng dẫn sử dụng chi tiết")
+    ])
     await tg_app.start()
     await tg_app.updater.start_polling()
     scheduler.add_job(scan_market_job, 'cron', minute=1)
