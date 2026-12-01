@@ -1,4 +1,5 @@
 import os
+import json
 import sqlite3
 import asyncio
 from datetime import datetime
@@ -16,7 +17,6 @@ DB_FILE = "okx_ai_grid.db"
 TIMEFRAME = "1H"
 
 SECTOR_MAP = {
-    # 1. Crypto
     "BTC": ("🪙 Crypto", "50–60$ | Đòn bẩy 3x"),
     "ETH": ("🪙 Crypto", "50–60$ | Đòn bẩy 3x"),
     "SOL": ("🪙 Crypto", "50–60$ | Đòn bẩy 3x"),
@@ -33,15 +33,11 @@ SECTOR_MAP = {
     "BCH": ("🪙 Crypto", "50$ | Đòn bẩy 3x"),
     "UNI": ("🪙 Crypto", "50$ | Đòn bẩy 3x"),
     "AAVE": ("🪙 Crypto", "50$ | Đòn bẩy 3x"),
-
-    # 2. Vàng / Hàng hóa / Chỉ số
     "XAU": ("🥇 Vàng / Chỉ số", "50–60$ | Đòn bẩy 3x–4x"),
     "XAG": ("🥇 Vàng / Chỉ số", "50$ | Đòn bẩy 3x"),
     "CL": ("🥇 Vàng / Hàng hóa", "50$ | Đòn bẩy 2x–3x"),
     "US500": ("🥇 Vàng / Chỉ số", "50–60$ | Đòn bẩy 3x–4x"),
     "USTEC": ("🥇 Vàng / Chỉ số", "50–60$ | Đòn bẩy 3x"),
-
-    # 3. Cổ phiếu Công nghệ / Bán dẫn đầu ngành
     "NVDA": ("💻 Công nghệ / Bán dẫn", "50$ | Đòn bẩy 2x"),
     "AAPL": ("💻 Công nghệ / Bán dẫn", "50$ | Đòn bẩy 2x"),
     "MSFT": ("💻 Công nghệ / Bán dẫn", "50$ | Đòn bẩy 2x"),
@@ -52,34 +48,19 @@ SECTOR_MAP = {
     "AMD": ("💻 Công nghệ / Bán dẫn", "50$ | Đòn bẩy 2x"),
     "NFLX": ("💻 Công nghệ / Bán dẫn", "50$ | Đòn bẩy 2x"),
     "PLTR": ("💻 Công nghệ / Bán dẫn", "50$ | Đòn bẩy 2x"),
-    "INTC": ("💻 Công nghệ / Bán dẫn", "50$ | Đòn bẩy 2x"),
-    "TSM": ("💻 Công nghệ / Bán dẫn", "50$ | Đòn bẩy 2x"),
-    "AVGO": ("💻 Công nghệ / Bán dẫn", "50$ | Đòn bẩy 2x"),
-
-    # 4. Tài chính
     "COIN": ("🏦 Tài chính", "50$ | Đòn bẩy 2x"),
     "JPM": ("🏦 Tài chính", "50$ | Đòn bẩy 2x"),
-    "BAC": ("🏦 Tài chính", "50$ | Đòn bẩy 2x"),
     "GS": ("🏦 Tài chính", "50$ | Đòn bẩy 2x"),
-    "V": ("🏦 Tài chính", "50$ | Đòn bẩy 2x"),
-    "MA": ("🏦 Tài chính", "50$ | Đòn bẩy 2x"),
     "HOOD": ("🏦 Tài chính", "50$ | Đòn bẩy 2x"),
-
-    # 5. Công nghiệp & Bán lẻ
     "GE": ("🏭 Công nghiệp & Bán lẻ", "50$ | Đòn bẩy 2x"),
     "BA": ("🏭 Công nghiệp & Bán lẻ", "50$ | Đòn bẩy 2x"),
-    "CAT": ("🏭 Công nghiệp & Bán lẻ", "50$ | Đòn bẩy 2x"),
     "WMT": ("🏭 Công nghiệp & Bán lẻ", "50$ | Đòn bẩy 2x"),
     "COST": ("🏭 Công nghiệp & Bán lẻ", "50$ | Đòn bẩy 2x"),
     "NKE": ("🏭 Công nghiệp & Bán lẻ", "50$ | Đòn bẩy 2x"),
-    "KO": ("🏭 Công nghiệp & Bán lẻ", "50$ | Đòn bẩy 2x"),
-    "MCD": ("🏭 Công nghiệp & Bán lẻ", "50$ | Đòn bẩy 2x"),
-
-    # 6. Y tế & Dược phẩm
     "LLY": ("💊 Y tế & Dược phẩm", "50$ | Đòn bẩy 2x"),
+    "UNH": ("💊 Y tế & Dược phẩm", "50$ | Đòn bẩy 2x"),
     "JNJ": ("💊 Y tế & Dược phẩm", "50$ | Đòn bẩy 2x"),
     "PFE": ("💊 Y tế & Dược phẩm", "50$ | Đòn bẩy 2x"),
-    "UNH": ("💊 Y tế & Dược phẩm", "50$ | Đòn bẩy 2x"),
     "MRK": ("💊 Y tế & Dược phẩm", "50$ | Đòn bẩy 2x"),
 }
 
@@ -99,6 +80,56 @@ def get_tp_sl_text(mode: str, min_px: float, max_px: float) -> str:
 
 tg_app = Application.builder().token(TELEGRAM_TOKEN).build()
 scheduler = AsyncIOScheduler(timezone="Asia/Ho_Chi_Minh")
+
+# === BỘ ĐỒNG BỘ DỮ LIỆU VĨNH VIỄN QUA TIN NHẮN GHIM TELEGRAM ===
+async def sync_to_pinned_message():
+    """Lưu toàn bộ danh sách bot đang chạy vào Tin nhắn Ghim trên Telegram"""
+    try:
+        conn = sqlite3.connect(DB_FILE)
+        bots = conn.execute("SELECT id, symbol, mode, min_px, max_px, grids, created_at FROM active_grids WHERE status = 'RUNNING'").fetchall()
+        conn.close()
+
+        lines = ["📌 **BẢNG THEO DÕI BOT LƯỚI OKX (LƯU TRỮ MÂY)**\n"]
+        if not bots:
+            lines.append("📭 Hiện chưa có bot nào đang mở.")
+        else:
+            for gid, sym, mode, min_px, max_px, grids, created_at in bots:
+                sec, _ = get_sector_info(sym)
+                lines.append(f"• `#{gid}` | `{sym}` ({sec}) | {mode} | `{min_px}`-`{max_px}` ({grids}L)")
+
+        raw_data = [{"id": b, "s": b, "m": b, "mn": b, "mx": b, "g": b, "t": b} for b in bots]
+        lines.append(f"\n`SYNC_DB:{json.dumps(raw_data, separators=(',', ':'))}`")
+        full_text = "\n".join(lines)
+
+        chat = await tg_app.bot.get_chat(CHAT_ID)
+        pinned = chat.pinned_message
+        if pinned and pinned.text and "SYNC_DB:" in pinned.text:
+            await tg_app.bot.edit_message_text(chat_id=CHAT_ID, message_id=pinned.message_id, text=full_text, parse_mode="Markdown")
+        else:
+            sent = await tg_app.bot.send_message(chat_id=CHAT_ID, text=full_text, parse_mode="Markdown")
+            await tg_app.bot.pin_chat_message(chat_id=CHAT_ID, message_id=sent.message_id, disable_notification=True)
+    except Exception as e:
+        print(f"Lỗi đồng bộ tin nhắn ghim: {e}")
+
+async def restore_from_pinned_message():
+    """Tự động khôi phục lại database từ Tin nhắn Ghim mỗi khi Render khởi động lại"""
+    try:
+        chat = await tg_app.bot.get_chat(CHAT_ID)
+        pinned = chat.pinned_message
+        if pinned and pinned.text and "SYNC_DB:" in pinned.text:
+            json_str = pinned.text.split("SYNC_DB:").strip().rstrip("`")
+            items = json.loads(json_str)
+            if items:
+                conn = sqlite3.connect(DB_FILE)
+                conn.execute("DELETE FROM active_grids")
+                for it in items:
+                    conn.execute("INSERT INTO active_grids (id, symbol, mode, min_px, max_px, grids, created_at, status) VALUES (?,?,?,?,?,?,?,'RUNNING')",
+                                 (it["id"], it["s"], it["m"], it["mn"], it["mx"], it["g"], it["t"]))
+                conn.commit()
+                conn.close()
+                print(f"✅ Đã khôi phục {len(items)} bot đang chạy từ Tin nhắn Ghim Telegram!")
+    except Exception as e:
+        print(f"Không có dữ liệu khôi phục từ tin nhắn ghim: {e}")
 class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
@@ -131,9 +162,8 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "• `/list` — Xem toàn bộ danh sách các mã AI đang tự động quét.\n"
         "• `/add <MÃ>` — Thêm nhanh một mã mới vào danh sách quét (Ví dụ: `/add LLY`).\n"
         "• `/help` — Hiển thị lại bảng hướng dẫn này.\n\n"
-        "2️⃣ **Quy tắc phân bổ vốn 500$ an toàn:**\n"
-        "• Tối đa **5 bot** cùng lúc (**50–60$/bot**), giữ **200–250$** dự phòng.\n"
-        "• Không mở quá **2 bot** trong cùng 1 nhóm ngành (Crypto / Công nghệ / Tài chính / Công nghiệp / Y tế / Vàng)."
+        "2️⃣ **Đồng bộ vĩnh viễn qua Tin nhắn Ghim:**\n"
+        "• Mọi bot bạn lưu theo dõi đều được ghim ở đầu khung chat và tự động khôi phục khi máy chủ khởi động lại."
     )
     await update.message.reply_text(help_text, parse_mode="Markdown")
 
@@ -220,7 +250,7 @@ async def add_symbol_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
         
     with open("favorites.txt", "a", encoding="utf-8") as f:
         f.write(f"\n{sym}")
-    await update.message.reply_text(f"✅ Đã thêm `{sym}` ({sector_name}) vào danh sách quét tự động!\n*(Lưu ý: Để lưu vĩnh viễn qua các lần Render khởi động lại, hãy cập nhật thêm vào `favorites.txt` trên GitHub)*.", parse_mode="Markdown")
+    await update.message.reply_text(f"✅ Đã thêm `{sym}` ({sector_name}) vào danh sách quét tự động!", parse_mode="Markdown")
 
 async def list_symbols_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     symbols = get_okx_favorites()
@@ -285,13 +315,15 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                       (full_sym, full_mode, float(min_px), float(max_px), int(grids), datetime.now().strftime("%Y-%m-%d %H:%M")))
             gid = c.lastrowid
             conn.commit()
-            await query.edit_message_text(text=query.message.text + f"\n\n📌 ĐÃ LƯU THEO DÕI (ID #{gid}) — Sẽ báo cáo sức khỏe lúc 08:00 sáng hàng ngày.")
+            await query.edit_message_text(text=query.message.text + f"\n\n📌 ĐÃ LƯU THEO DÕI (ID #{gid}) — Đã ghim lưu trữ vĩnh viễn.")
+            await sync_to_pinned_message()
 
         elif parts == "C":
             gid = int(parts)
             c.execute("UPDATE active_grids SET status = 'CLOSED' WHERE id = ?", (gid,))
             conn.commit()
-            await query.edit_message_text(text=f"🛑 Đã đánh dấu ĐÓNG Bot lưới #{gid}. Ngừng theo dõi.")
+            await query.edit_message_text(text=f"🛑 Đã đánh dấu ĐÓNG Bot lưới #{gid}. Đã cập nhật Tin nhắn Ghim.")
+            await sync_to_pinned_message()
 
         elif parts == "SCAN_NOW":
             await query.edit_message_text(text="⏳ Đang quét dữ liệu trực tiếp từ OKX, vui lòng chờ khoảng 5 giây...")
@@ -336,6 +368,7 @@ async def main():
     tg_app.add_handler(CallbackQueryHandler(button_callback))
 
     await tg_app.initialize()
+    await restore_from_pinned_message()
     try:
         await tg_app.bot.set_my_commands([
             ("status", "Kiểm tra bot đang chạy & Quét Top 5"),
