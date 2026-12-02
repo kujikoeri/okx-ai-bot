@@ -4,6 +4,7 @@ import base64
 import sqlite3
 import asyncio
 from datetime import datetime
+from zoneinfo import ZoneInfo
 from threading import Thread
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -16,6 +17,7 @@ TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "9234814913:AAF5_vnBsTTi6MzlyY
 CHAT_ID = os.environ.get("CHAT_ID", "575685140")
 DB_FILE = "okx_ai_grid.db"
 TIMEFRAME = "1H"
+VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 
 SECTOR_MAP = {
     "BTC": ("🪙 Crypto", "50–60$ | Đòn bẩy 3x"),
@@ -65,17 +67,20 @@ SECTOR_MAP = {
     "MRK": ("💊 Y tế & Dược phẩm", "50$ | Đòn bẩy 2x"),
 }
 
+def _fmt_px(x: float) -> float:
+    return round(float(x), 8)
+
 def get_sector_info(symbol: str) -> tuple:
     base = symbol.replace("-USDT-SWAP", "").upper()
     return SECTOR_MAP.get(base, ("🌐 Tài sản khác", "50$ | Đòn bẩy 2x"))
 
 def get_tp_sl_text(mode: str, min_px: float, max_px: float) -> str:
-    sl_low = round(min_px * 0.978, 4)
-    sl_high = round(max_px * 1.022, 4)
+    sl_low = _fmt_px(min_px * 0.978)
+    sl_high = _fmt_px(max_px * 1.022)
     if mode == "Long Grid":
-        return f"TP Trên `{round(max_px, 4)}` (hoặc lời +2.5$) | SL Dưới `{sl_low}`"
+        return f"TP Trên `{_fmt_px(max_px)}` (hoặc lời +2.5$) | SL Dưới `{sl_low}`"
     elif mode == "Short Grid":
-        return f"TP Dưới `{round(min_px, 4)}` (hoặc lời +2.5$) | SL Trên `{sl_high}`"
+        return f"TP Dưới `{_fmt_px(min_px)}` (hoặc lời +2.5$) | SL Trên `{sl_high}`"
     else:
         return f"TP lời `+2.0$ ~ +3.0$` | SL Dưới `{sl_low}` / SL Trên `{sl_high}`"
 
@@ -141,18 +146,6 @@ async def restore_from_pinned_message():
                         conn.close()
                         print(f"✅ Đã khôi phục {len(items)} bot đang chạy từ Tin nhắn Ghim!")
                     return
-        if pinned.text and "SYNC_DB:" in pinned.text:
-            _, after_tag = pinned.text.split("SYNC_DB:", 1)
-            items = json.loads(after_tag.strip())
-            if items:
-                conn = sqlite3.connect(DB_FILE)
-                conn.execute("DELETE FROM active_grids")
-                for it in items:
-                    conn.execute("INSERT INTO active_grids (id, symbol, mode, min_px, max_px, grids, created_at, status) VALUES (?,?,?,?,?,?,?,'RUNNING')",
-                                 (it["id"], it["s"], it["m"], it["mn"], it["mx"], it["g"], it["t"]))
-                conn.commit()
-                conn.close()
-                print(f"✅ Đã chuyển đổi & khôi phục {len(items)} bot từ Tin nhắn Ghim cũ!")
     except Exception as e:
         print(f"Không có dữ liệu khôi phục từ tin nhắn ghim: {e}")
 
@@ -182,6 +175,7 @@ def init_db():
 
 init_db()
 
+
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     first_arg = next(iter(context.args or []), "")
     if first_arg.startswith("bot_"):
@@ -200,13 +194,10 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             data = calculate_indicators(raw_df)
             pos_pct = round((data["close"] - min_px) / (max_px - min_px) * 100, 1)
             info = (f"🔹 **CHI TIẾT BOT #{gid} — `{sym}`** ({sector_name})\n"
-                    f"• Trạng thái: **{status}**\n"
-                    f"• Chế độ: {mode} ({grids} lưới)\n"
-                    f"• Biên độ: `{min_px}` ➔ `{max_px}`\n"
-                    f"• TP / SL: {tp_sl}\n"
+                    f"• Trạng thái: **{status}**\n• Chế độ: {mode} ({grids} lưới)\n"
+                    f"• Biên độ: `{min_px}` ➔ `{max_px}`\n• TP / SL: {tp_sl}\n"
                     f"• Giá hiện tại: `{data['close']}` (Vị trí trong lưới: **{pos_pct}%**)\n"
-                    f"• Chỉ số: ADX `{data['adx']}` | RCI26 `{data['rci_26']}`\n"
-                    f"• Mở lúc: {created_at}")
+                    f"• Chỉ số 1H: ADX `{data['adx']}` | RCI26 `{data['rci_26']}`\n• Mở lúc: {created_at}")
             kb = [[InlineKeyboardButton(f"🛑 Đánh dấu đã đóng Bot #{gid}", callback_data=f"C|{gid}")]] if status == "RUNNING" else []
             await update.message.reply_text(info, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb) if kb else None)
             return
@@ -218,14 +209,11 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     help_text = (
         "📖 **HƯỚNG DẪN SỬ DỤNG TRỢ LÝ AI BOT LƯỚI OKX**\n\n"
-        "1️⃣ **Các lệnh điều khiển nhanh:**\n"
-        "• `/status` — Xem danh sách bot đang theo dõi & bấm nút quét nhanh Top 5 thị trường.\n"
-        "• `/grid <MÃ>` — Phân tích & lấy thông số biên độ + TP/SL cho 1 mã bất kỳ (Ví dụ: `/grid GE`, `/grid XAU`).\n"
+        "• `/status` — Xem bot đang theo dõi & Quét nhanh Top 5 đa khung `1H + 15m`.\n"
+        "• `/grid <MÃ>` — Phân tích thông số chuẩn đa khung cho 1 mã (Ví dụ: `/grid BTC`, `/grid GE`).\n"
         "• `/list` — Xem toàn bộ danh sách các mã AI đang tự động quét.\n"
-        "• `/add <MÃ>` — Thêm nhanh một mã mới vào danh sách quét (Ví dụ: `/add LLY`).\n"
-        "• `/help` — Hiển thị lại bảng hướng dẫn này.\n\n"
-        "2️⃣ **Bảng Theo Dõi Ghim thông minh:**\n"
-        "• Bấm trực tiếp vào **`#1 • MRK`** trên tin nhắn ghim đầu khung chat để xem ngay tình trạng thực tế & nút đóng bot."
+        "• `/add <MÃ>` — Thêm mã mới vào danh sách quét (Ví dụ: `/add LLY`).\n"
+        "• Bấm vào **`#1 • MRK`** trên Tin nhắn Ghim để xem vị trí giá `%` & đóng bot nhanh."
     )
     await update.message.reply_text(help_text, parse_mode="Markdown")
 
@@ -248,13 +236,10 @@ async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             raw_df = await asyncio.to_thread(fetch_okx_data, sym, TIMEFRAME)
             data = calculate_indicators(raw_df)
             pos_pct = round((data["close"] - min_px) / (max_px - min_px) * 100, 1)
-            info = (f"🔹 **Bot #{gid} — `{sym}`** ({sector_name})\n"
-                    f"• Chế độ: {mode} ({grids} lưới)\n"
-                    f"• Biên độ: `{min_px}` ➔ `{max_px}`\n"
-                    f"• TP / SL: {tp_sl}\n"
+            info = (f"🔹 **Bot #{gid} — `{sym}`** ({sector_name})\n• Chế độ: {mode} ({grids} lưới)\n"
+                    f"• Biên độ: `{min_px}` ➔ `{max_px}`\n• TP / SL: {tp_sl}\n"
                     f"• Giá hiện tại: `{data['close']}` (Vị trí: **{pos_pct}%**)\n"
-                    f"• Chỉ số: ADX `{data['adx']}` | RCI26 `{data['rci_26']}`\n"
-                    f"• Mở lúc: {created_at}")
+                    f"• Chỉ số 1H: ADX `{data['adx']}` | RCI26 `{data['rci_26']}`\n• Mở lúc: {created_at}")
             kb = [[InlineKeyboardButton(f"🛑 Đánh dấu đã đóng Bot #{gid}", callback_data=f"C|{gid}")]]
             await update.message.reply_text(info, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
         except Exception as e:
@@ -266,36 +251,39 @@ async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def grid_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     first_arg = next(iter(context.args or []), "")
     if not first_arg:
-        await update.message.reply_text("⚠️ Vui lòng nhập tên mã. Ví dụ: `/grid GE` hoặc `/grid XAU`", parse_mode="Markdown")
+        await update.message.reply_text("⚠️ Vui lòng nhập tên mã. Ví dụ: `/grid BTC` hoặc `/grid GE`", parse_mode="Markdown")
         return
 
     raw_sym = first_arg.upper().strip()
     sym = raw_sym if raw_sym.endswith("-USDT-SWAP") else f"{raw_sym}-USDT-SWAP"
     sector_name, cap_advice = get_sector_info(sym)
 
-    wait_msg = await update.message.reply_text(f"⏳ Đang phân tích thông số lưới cho `{sym}`...", parse_mode="Markdown")
+    wait_msg = await update.message.reply_text(f"⏳ Đang phân tích đa khung `1H + 15m` cho `{sym}`...", parse_mode="Markdown")
     try:
-        raw_df = await asyncio.to_thread(fetch_okx_data, sym, TIMEFRAME)
-        data = calculate_indicators(raw_df)
+        raw_1h, raw_15m = await asyncio.gather(
+            asyncio.to_thread(fetch_okx_data, sym, "1H", 120),
+            asyncio.to_thread(fetch_okx_data, sym, "15m", 80),
+        )
+        data = calculate_indicators(raw_1h, raw_15m)
         score, mode, min_px, max_px, grids, reasons = evaluate_grid_signal(data)
         tp_sl = get_tp_sl_text(mode, min_px, max_px)
+        step_pct = round(((max_px - min_px) / data["close"] * 100) / grids, 2)
         r_txt = "\n".join([f"  - {r}" for r in reasons])
 
-        msg = (f"🎯 **THÔNG SỐ LƯỚI GỢI Ý**\n"
-               f"• Cặp: `{sym}` ({TIMEFRAME}) | Điểm AI: **{score}/100**\n"
+        msg = (f"🎯 **THÔNG SỐ LƯỚI GỢI Ý (1H + 15m)**\n"
+               f"• Cặp: `{sym}` | Điểm AI: **{score}/100**\n"
                f"• Nhóm ngành: **{sector_name}**\n"
                f"• Chế độ: **{mode}** | Giá: `{data['close']}`\n"
-               f"• Giá thấp nhất: `{round(min_px, 4)}`\n"
-               f"• Giá cao nhất: `{round(max_px, 4)}`\n"
-               f"• Số lưới: `{grids}` (hoặc `35–45` với vốn 50$)\n"
+               f"• Biên độ: `{min_px}` ➔ `{max_px}`\n"
+               f"• Số lưới: `{grids}` lưới (Bước lưới: `{step_pct}%`)\n"
+               f"• Chỉ báo 15m: RCI9 `{data['rci_9_15m']}` | KDJ(J) `{data['kdj_j_15m']}` | BBP `{data['bbp_15m']}%`\n"
                f"• Gợi ý TP / SL: {tp_sl}\n"
                f"• Gợi ý vốn (500$): `{cap_advice}`\n\nPhân tích:\n{r_txt}")
 
         short_sym = sym.replace("-USDT-SWAP", "")
         short_mode = next(iter(mode), "T")
-        cb = f"O|{short_sym}|{short_mode}|{round(min_px, 4)}|{round(max_px, 4)}|{grids}"
+        cb = f"O|{short_sym}|{short_mode}|{min_px}|{max_px}|{grids}"
         kb = [[InlineKeyboardButton("✅ Đã mở bot này trên OKX (Lưu theo dõi)", callback_data=cb)]]
-
         await wait_msg.edit_text(text=msg, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
     except Exception as e:
         await wait_msg.edit_text(text=f"❌ Không tìm thấy mã `{sym}` hoặc lỗi dữ liệu OKX: {e}", parse_mode="Markdown")
@@ -308,28 +296,18 @@ async def add_symbol_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
     raw_sym = first_arg.upper().strip()
     sym = raw_sym if raw_sym.endswith("-USDT-SWAP") else f"{raw_sym}-USDT-SWAP"
     sector_name, _ = get_sector_info(sym)
-    
     current = get_okx_favorites()
     if sym in current:
         await update.message.reply_text(f"ℹ️ Mã `{sym}` ({sector_name}) đã có sẵn trong danh sách theo dõi.", parse_mode="Markdown")
         return
-        
     with open("favorites.txt", "a", encoding="utf-8") as f:
         f.write(f"\n{sym}")
     await update.message.reply_text(f"✅ Đã thêm `{sym}` ({sector_name}) vào danh sách quét tự động!", parse_mode="Markdown")
 
 async def list_symbols_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     symbols = get_okx_favorites()
-    lines = []
-    for s in symbols:
-        sec_name, _ = get_sector_info(s)
-        lines.append(f"• `{s}` — {sec_name}")
+    lines = [f"• `{s}` — {get_sector_info(s)[0]}" for s in symbols]
     await update.message.reply_text(f"📋 **DANH SÁCH {len(symbols)} MÃ ĐANG QUÉT TỰ ĐỘNG:**\n\n" + "\n".join(lines), parse_mode="Markdown")
-
-
-from zoneinfo import ZoneInfo
-
-VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 
 ALWAYS_247_BASES = {
     "BTC", "ETH", "SOL", "XRP", "BNB", "DOGE", "ADA", "AVAX",
@@ -338,7 +316,6 @@ ALWAYS_247_BASES = {
 }
 
 def is_symbol_tradable_now(sym: str) -> bool:
-    """Crypto & Vàng/Dầu chạy 24/7; Cổ phiếu Mỹ chỉ báo kèo vào phiên Mỹ (20:30 - 03:30 giờ VN, T2-T6)"""
     base = sym.replace("-USDT-SWAP", "").upper()
     if base in ALWAYS_247_BASES:
         return True
@@ -370,10 +347,11 @@ async def analyze_one_symbol(sym: str, sem: asyncio.Semaphore):
             )
             data = calculate_indicators(raw_1h, raw_15m)
             score, mode, min_px, max_px, grids, reasons = evaluate_grid_signal(data)
+            step_pct = round(((max_px - min_px) / data["close"] * 100) / grids, 2)
             return {
                 "ok": True, "score": score, "sym": sym, "sector": sector_name,
                 "cap_advice": cap_advice, "mode": mode, "close": data["close"],
-                "min_px": round(min_px, 4), "max_px": round(max_px, 4), "grids": grids,
+                "min_px": min_px, "max_px": max_px, "grids": grids, "step_pct": step_pct,
                 "reasons": reasons, "rci_9_15m": data["rci_9_15m"], "kdj_j_15m": data["kdj_j_15m"],
             }
         except Exception as e:
@@ -404,7 +382,7 @@ async def scan_market_job(manual_chat_id=None):
                    f"• Cặp: `{sym}` | Điểm AI: **{score}/100**\n"
                    f"• Nhóm ngành: **{sector_name}**\n"
                    f"• Chế độ: **{mode}** | Giá: `{close_px}`\n"
-                   f"• Biên độ: `{min_px}` -> `{max_px}` ({grids} lưới)\n"
+                   f"• Biên độ: `{min_px}` -> `{max_px}` ({grids} lưới | bước `{res['step_pct']}%`)\n"
                    f"• Kích hoạt 15m: RCI9 `{res['rci_9_15m']}` | KDJ(J) `{res['kdj_j_15m']}`\n"
                    f"• Gợi ý TP / SL: {tp_sl}\n"
                    f"• Gợi ý vốn (500$): `{res['cap_advice']}`\n\nPhân tích:\n{r_txt}")
@@ -425,6 +403,7 @@ async def scan_market_job(manual_chat_id=None):
         await tg_app.bot.send_message(chat_id=manual_chat_id, text="\n".join(top_lines), parse_mode="Markdown")
 
     print("✅ Hoàn tất lượt quét đa khung 1H+15m!\n")
+
 async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
@@ -503,7 +482,7 @@ async def main():
     try:
         await tg_app.bot.set_my_commands([
             ("status", "Kiểm tra bot đang chạy & Quét Top 5"),
-            ("grid", "Phân tích thông số 1 mã (VD: /grid GE)"),
+            ("grid", "Phân tích thông số 1 mã (VD: /grid BTC)"),
             ("list", "Xem danh sách mã đang theo dõi"),
             ("add", "Thêm mã mới (VD: /add LLY)"),
             ("help", "Xem hướng dẫn sử dụng chi tiết")
@@ -516,7 +495,7 @@ async def main():
     scheduler.add_job(scan_market_job, 'cron', minute='1,16,31,46')
     scheduler.add_job(daily_health_check, 'cron', hour=8, minute=0)
     scheduler.start()
-    print("🚀 AI Săn Kèo Đa Khung (1H + 15m) & Chống Đuổi Sóng đã sẵn sàng!")
+    print("🚀 AI Săn Kèo Đa Khung (1H + 15m) & Đồng Bộ Chuẩn đã sẵn sàng!")
     await scan_market_job()
     while True:
         await asyncio.sleep(3600)
