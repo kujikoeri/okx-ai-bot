@@ -326,6 +326,42 @@ async def list_symbols_command(update: Update, context: ContextTypes.DEFAULT_TYP
         lines.append(f"• `{s}` — {sec_name}")
     await update.message.reply_text(f"📋 **DANH SÁCH {len(symbols)} MÃ ĐANG QUÉT TỰ ĐỘNG:**\n\n" + "\n".join(lines), parse_mode="Markdown")
 
+from zoneinfo import ZoneInfo
+
+VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
+
+ALWAYS_247_BASES = {
+    "BTC", "ETH", "SOL", "XRP", "BNB", "DOGE", "ADA", "AVAX",
+    "LINK", "DOT", "TON", "SUI", "LTC", "BCH", "UNI", "AAVE",
+    "XAU", "XAG", "CL"
+}
+
+def is_symbol_tradable_now(sym: str) -> bool:
+    """Crypto & Vàng/Dầu chạy 24/7; Cổ phiếu & Chỉ số Mỹ chỉ báo kèo vào phiên Mỹ (20:30 - 03:30 giờ VN, T2-T6)"""
+    base = sym.replace("-USDT-SWAP", "").upper()
+    if base in ALWAYS_247_BASES:
+        return True
+    now_vn = datetime.now(VN_TZ)
+    wd = now_vn.weekday()  # 0=Thứ 2 ... 4=Thứ 6, 5=Thứ 7, 6=CN
+    hm = now_vn.hour * 60 + now_vn.minute
+    # Phiên tối từ 20:30 -> 23:59 (Thứ 2 đến Thứ 6)
+    if wd in (0, 1, 2, 3, 4) and hm >= 20 * 60 + 30:
+        return True
+    # Phiên rạng sáng từ 00:00 -> 03:30 (Thứ 3 đến Thứ 7 - tức đêm T2 đến đêm T6)
+    if wd in (1, 2, 3, 4, 5) and hm <= 3 * 60 + 30:
+        return True
+    return False
+
+def get_running_symbols() -> set:
+    """Lấy danh sách các mã đang có bot chạy để không báo trùng"""
+    try:
+        conn = sqlite3.connect(DB_FILE)
+        rows = conn.execute("SELECT DISTINCT symbol FROM active_grids WHERE status = 'RUNNING'").fetchall()
+        conn.close()
+        return {r[0] for r in rows}
+    except Exception:
+        return set()
+
 async def analyze_one_symbol(sym: str, sem: asyncio.Semaphore):
     async with sem:
         try:
@@ -351,8 +387,12 @@ async def analyze_one_symbol(sym: str, sem: asyncio.Semaphore):
             return {"ok": False}
 
 async def scan_market_job(manual_chat_id=None):
-    print(f"[{datetime.now().strftime('%H:%M:%S')}] Đang quét song song dữ liệu từ OKX...")
-    symbols = get_okx_favorites()
+    print(f"[{datetime.now().strftime('%H:%M:%S')}] Đang quét song song dữ liệu từ OKX (có bộ lọc phiên & chống trùng)...")
+    all_symbols = get_okx_favorites()
+    running_syms = get_running_symbols()
+
+    # Khi quét tự động: chỉ quét các mã đang mở phiên giao dịch thực tế
+    symbols = all_symbols if manual_chat_id else [s for s in all_symbols if is_symbol_tradable_now(s)]
     sem = asyncio.Semaphore(10)
 
     tasks = [analyze_one_symbol(sym, sem) for sym in symbols]
@@ -373,7 +413,8 @@ async def scan_market_job(manual_chat_id=None):
 
         ranking.append((score, sym, sector_name, mode, close_px, min_px, max_px, grids))
 
-        if score >= 75:
+        # Chỉ báo tự động khi: Điểm >= 80, mã chưa mở bot trùng, và đang trong giờ giao dịch thực
+        if score >= 80 and sym not in running_syms and is_symbol_tradable_now(sym):
             tp_sl = get_tp_sl_text(mode, min_px, max_px)
             r_txt = "\n".join([f"  - {r}" for r in res["reasons"]])
             msg = (f"🟢 **TÍN HIỆU MỞ BOT LƯỚI OKX**\n"
@@ -393,8 +434,10 @@ async def scan_market_job(manual_chat_id=None):
         ranking.sort(reverse=True)
         top_lines = ["🏆 **TOP 5 ĐIỂM AI CAO NHẤT HIỆN TẠI:**\n"]
         for sc, sy, sec, md, px, mn, mx, gr in ranking[:5]:
-            icon = "🟢" if sc >= 75 else "🟡"
-            top_lines.append(f"{icon} `{sy}` ({sec}): **{sc}/100** ({md})\n   └ Giá: `{px}` | Biên: `{mn}` - `{mx}` ({gr} lưới)")
+            icon = "🟢" if sc >= 80 else "🟡"
+            session_tag = "" if is_symbol_tradable_now(sy) else " 💤*(Ngoài phiên)*"
+            run_tag = " 📌*(Đang chạy)*" if sy in running_syms else ""
+            top_lines.append(f"{icon} `{sy}` ({sec}): **{sc}/100** ({md}){session_tag}{run_tag}\n   └ Giá: `{px}` | Biên: `{mn}` - `{mx}` ({gr} lưới)")
         await tg_app.bot.send_message(chat_id=manual_chat_id, text="\n".join(top_lines), parse_mode="Markdown")
 
     print("✅ Hoàn tất lượt quét song song!\n")
@@ -490,7 +533,7 @@ async def main():
     scheduler.add_job(scan_market_job, 'cron', minute=1)
     scheduler.add_job(daily_health_check, 'cron', hour=8, minute=0)
     scheduler.start()
-    print("🚀 AI Săn Kèo & Quản Lý Bot 24/7 (Giao diện Ghim Thông Minh) đã sẵn sàng!")
+    print("🚀 AI Săn Kèo & Quản Lý Bot 24/7 (Đã kích hoạt Bộ Lọc Tinh Chọn) sẵn sàng!")
     await scan_market_job()
     while True:
         await asyncio.sleep(3600)
