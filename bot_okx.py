@@ -68,17 +68,19 @@ tg_app = Application.builder().token(TELEGRAM_TOKEN).build()
 scheduler = AsyncIOScheduler(timezone="Asia/Ho_Chi_Minh")
 
 async def send_to_topic(text: str, topic_id=None, reply_markup=None):
-    tid = None if topic_id in (None, 0, 1) else topic_id
+    tid = None if topic_id in (None, 0, 1) else int(topic_id)
     try:
         return await tg_app.bot.send_message(
             chat_id=CHAT_ID, text=text, parse_mode="Markdown",
             message_thread_id=tid, reply_markup=reply_markup
         )
-    except Exception:
+    except Exception as e:
+        err_note = f"⚠️ *(Không gửi được vào Topic ID `{tid}`: {e})*\n\n"
         return await tg_app.bot.send_message(
-            chat_id=CHAT_ID, text=text, parse_mode="Markdown",
+            chat_id=CHAT_ID, text=err_note + text, parse_mode="Markdown",
             reply_markup=reply_markup
         )
+
 
 async def sync_to_pinned_message():
     try:
