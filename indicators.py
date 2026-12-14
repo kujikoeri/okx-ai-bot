@@ -34,6 +34,13 @@ def _calc_tf_stats(df: pd.DataFrame) -> dict:
     dea = dif.ewm(span=9, adjust=False).mean()
     hist = dif - dea
 
+    # TSI (25, 13, 13) chuẩn OKX
+    pc = c.diff()
+    double_pc = pc.ewm(span=25, adjust=False).mean().ewm(span=13, adjust=False).mean()
+    double_abs = pc.abs().ewm(span=25, adjust=False).mean().ewm(span=13, adjust=False).mean()
+    tsi = 100 * (double_pc / double_abs.replace(0, np.nan)).fillna(0)
+    tsi_sig = tsi.ewm(span=13, adjust=False).mean()
+
     tr = pd.concat([h - l, (h - c.shift()).abs(), (l - c.shift()).abs()], axis=1).max(axis=1)
     atr14 = tr.ewm(alpha=1/14, adjust=False).mean()
     up, dn = h.diff(), -l.diff()
@@ -50,21 +57,22 @@ def _calc_tf_stats(df: pd.DataFrame) -> dict:
         "ema12": float(ema12.iloc[-1]), "ema25": float(ema25.iloc[-1]),
         "dif": float(dif.iloc[-1]), "dea": float(dea.iloc[-1]),
         "hist": float(hist.iloc[-1]), "prev_hist": float(hist.iloc[-2]),
+        "tsi": float(tsi.iloc[-1]), "tsi_sig": float(tsi_sig.iloc[-1]),
         "pdi": float(pdi.iloc[-1]), "mdi": float(mdi.iloc[-1]),
         "adx": float(adx.iloc[-1]), "prev_adx": float(adx.iloc[-2]),
     }
-
 def calculate_indicators(df_1d: pd.DataFrame, df_3d: pd.DataFrame = None, df_1w: pd.DataFrame = None) -> dict:
     d1 = _calc_tf_stats(df_1d)
-    d3 = _calc_tf_stats(df_3d) if df_3d is not None and len(df_3d) >= 26 else d1
-    w1 = _calc_tf_stats(df_1w) if df_1w is not None and len(df_1w) >= 26 else d3
+    d3 = _calc_tf_stats(df_3d) if df_3d is not None and len(df_3d) >= 35 else d1
+    w1 = _calc_tf_stats(df_1w) if df_1w is not None and len(df_1w) >= 35 else d3
 
     return {
         "close": _px(d1["close"]), "atr": _px(d1["atr"]),
-        "adx": round(d1["adx"], 1), "rci_26": round(d1["hist"], 4),
+        "adx": round(d1["adx"], 1), "rci_26": round(d1["tsi"], 2),
         "ema12": _px(d1["ema12"]), "ema25": _px(d1["ema25"]),
         "pdi": round(d1["pdi"], 1), "mdi": round(d1["mdi"], 1),
         "hist": round(d1["hist"], 4), "prev_hist": round(d1["prev_hist"], 4),
+        "tsi": round(d1["tsi"], 2), "tsi_sig": round(d1["tsi_sig"], 2),
         "d1": d1, "d3": d3, "w1": w1
     }
 
@@ -77,29 +85,32 @@ def evaluate_grid_signal(data: dict) -> tuple:
     w_ok_short = close < w1["ema25"]
     near_ema = abs(close - d1["ema12"]) <= 1.5 * atr
 
-    d1_long = close > d1["ema12"] > d1["ema25"] and d1["pdi"] > d1["mdi"] and d1["adx"] > 18 and d1["adx"] > d1["prev_adx"] and d1["dif"] > d1["dea"] and near_ema
+    tsi_l = d1["tsi"] > d1["tsi_sig"] and d1["tsi"] > -15
+    tsi_s = d1["tsi"] < d1["tsi_sig"] and d1["tsi"] < 15
+
+    d1_long = close > d1["ema12"] > d1["ema25"] and d1["pdi"] > d1["mdi"] and d1["adx"] > 18 and d1["adx"] > d1["prev_adx"] and d1["dif"] > d1["dea"] and tsi_l and near_ema
     d3_long = d3["close"] > d3["ema12"] > d3["ema25"] and d3["pdi"] > d3["mdi"] and d3["dif"] > d3["dea"]
 
-    d1_short = close < d1["ema12"] < d1["ema25"] and d1["mdi"] > d1["pdi"] and d1["adx"] > 18 and d1["adx"] > d1["prev_adx"] and d1["dif"] < d1["dea"] and near_ema
+    d1_short = close < d1["ema12"] < d1["ema25"] and d1["mdi"] > d1["pdi"] and d1["adx"] > 18 and d1["adx"] > d1["prev_adx"] and d1["dif"] < d1["dea"] and tsi_s and near_ema
     d3_short = d3["close"] < d3["ema12"] < d3["ema25"] and d3["mdi"] > d3["pdi"] and d3["dif"] < d3["dea"]
 
     if w_ok_long and d1_long and d3_long:
         score, mode = 95, "Long Grid"
-        reasons.append("🚀 ĐỒNG THUẬN 3 KHUNG (1W+3D+1D): Vào 100% vốn + Bật Trailing Up!")
+        reasons.append("🚀 ĐỒNG THUẬN 3 KHUNG + TSI (1W+3D+1D): Vào 100% vốn + Bật Trailing Up!")
     elif w_ok_long and d1_long:
         score, mode = 85, "Long Grid"
-        reasons.append("🟢 LONG NHỊP 1 (1W Tăng + 1D Chân sóng): Vào 50% vốn, chờ 3D nhồi nốt 50%.")
+        reasons.append("🟢 LONG NHỊP 1 + TSI (1W Tăng + 1D Chân sóng): Vào 50% vốn, chờ 3D nhồi nốt 50%.")
     elif w_ok_short and d1_short and d3_short:
         score, mode = 95, "Short Grid"
-        reasons.append("🩸 ĐỒNG THUẬN GIẢM 3 KHUNG (1W+3D+1D): Vào 100% vốn Short Grid!")
+        reasons.append("🩸 ĐỒNG THUẬN GIẢM 3 KHUNG + TSI (1W+3D+1D): Vào 100% vốn Short Grid!")
     elif w_ok_short and d1_short:
         score, mode = 85, "Short Grid"
-        reasons.append("🔴 SHORT NHỊP 1 (1W Giảm + 1D Gãy trend): Vào 50% vốn, chờ 3D nhồi nốt 50%.")
+        reasons.append("🔴 SHORT NHỊP 1 + TSI (1W Giảm + 1D Gãy trend): Vào 50% vốn, chờ 3D nhồi nốt 50%.")
     else:
         score, mode = 50, "Trung tính (Neutral)"
-        reasons.append(f"⏳ CHỜ ĐIỂM ĐẸP: ADX 1D={d1['adx']:.1f} | Khoảng cách EMA12={round(abs(close-d1['ema12'])/atr, 2)}xATR.")
+        reasons.append(f"⏳ CHỜ ĐIỂM ĐẸP: ADX={d1['adx']:.1f} | TSI={d1['tsi']:.1f}/{d1['tsi_sig']:.1f} | Cách EMA12={round(abs(close-d1['ema12'])/atr, 2)}xATR.")
 
-    reasons.append(f"1D EMA12/25: {round(d1['ema12'],2)} / {round(d1['ema25'],2)} | PDI/MDI: {round(d1['pdi'],1)}/{round(d1['mdi'],1)}")
+    reasons.append(f"1D EMA12/25: {round(d1['ema12'],2)} / {round(d1['ema25'],2)} | TSI: {round(d1['tsi'],1)} / {round(d1['tsi_sig'],1)}")
 
     if mode == "Long Grid":
         min_px, max_px = close - 2.2 * atr, close + 4.5 * atr
