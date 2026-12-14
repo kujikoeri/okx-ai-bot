@@ -17,29 +17,26 @@ AAVE-USDT-SWAP
 
 # 2. Chỉ số chứng khoán Mỹ (Thay thế cho việc ôm 11 mã Big Tech đồng pha)
 XAU-USDT-SWAP
-XAG-USDT-SWAP
-US500-USDT-SWAP
-CL-USDT-SWAP
 
 # 3. Cổ phiếu Công nghệ / Bán dẫn đầu ngành (Biến động mạnh nhất)
 NVDA-USDT-SWAP
 AAPL-USDT-SWAP
 MSFT-USDT-SWAP
 GOOGL-USDT-SWAP
-AMZN-USDT-SWAP
-META-USDT-SWAP
-TSLA-USDT-SWAP
-AMD-USDT-SWAP
-COIN-USDT-SWAP
+
+
+
+
+
 NFLX-USDT-SWAP
-PLTR-USDT-SWAP
-V-USDT-SWAP
+
+
 
 # 5. Tài chính, Công nghiệp & Bán lẻ (Phòng thủ, đi ngang cực bền)
-JPM-USDT-SWAP
-GE-USDT-SWAP
+
+
 WMT-USDT-SWAP
 
 # 6. Y tế & Dược phẩm (Độc lập với chu kỳ công nghệ)
 LLY-USDT-SWAP
-ISRG-USDT-SWAP
+
