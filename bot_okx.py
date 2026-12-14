@@ -291,7 +291,7 @@ async def scan_market_job(manual_chat_id=None):
         score, sym, mode, d = res["score"], res["sym"], res["mode"], res["data"]
         ranking.append((score, sym, res["sector"], mode, res["close"], res["min_px"], res["max_px"], res["grids"]))
 
-        if score >= 80 and sym not in running_syms:
+        if score >= 85 and sym not in running_syms:
             r_txt = "\n".join([f"  - {r}" for r in res["reasons"]])
             msg = (f"🟢 **TÍN HIỆU MỞ BOT ĐA KHUNG (`1W-3D-1D`)**\n• Cặp: `{sym}` | Điểm: **{score}/100** ({res['sector']})\n"
                    f"• Chế độ: **{mode}** | Giá: `{res['close']}`\n• Biên độ: `{res['min_px']}` -> `{res['max_px']}` ({res['grids']} lưới)\n"
