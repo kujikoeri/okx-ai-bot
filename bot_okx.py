@@ -293,40 +293,49 @@ async def analyze_one_symbol(sym: str, sem: asyncio.Semaphore):
             return {"ok": False}
 
 async def scan_market_job(manual_chat_id=None, manual_thread_id=None):
-    print(f"[{datetime.now().strftime('%H:%M:%S')}] Đang quét Đa khung + TSI(25,13,13) từ OKX...")
-    symbols = get_okx_favorites()
-    running_syms = get_running_symbols()
-    results = await asyncio.gather(*[analyze_one_symbol(sym, asyncio.Semaphore(5)) for sym in symbols])
+    print(f"[{datetime.now().strftime('%H:%M:%S')}] Đang quét Đa khung + TSI(25,13,13) từ OKX...", flush=True)
+    try:
+        symbols = get_okx_favorites()
+        running_syms = get_running_symbols()
+        sem = asyncio.Semaphore(4)  # Dùng chung 1 bộ giới hạn 4 luồng để tránh OKX chặn
+        results = await asyncio.gather(*[analyze_one_symbol(sym, sem) for sym in symbols])
 
-    ranking = []
-    for res in results:
-        if not res.get("ok"):
-            continue
-        score, sym, mode, d = res["score"], res["sym"], res["mode"], res["data"]
-        ranking.append((score, sym, res["sector"], mode, res["close"], res["min_px"], res["max_px"], res["grids"]))
+        ranking = []
+        for res in results:
+            if not res.get("ok"):
+                continue
+            score, sym, mode, d = res["score"], res["sym"], res["mode"], res["data"]
+            ranking.append((score, sym, res["sector"], mode, res["close"], res["min_px"], res["max_px"], res["grids"]))
 
-        # Gửi tín hiệu mới vào Topic: 📈 Tín Hiệu Kèo Mới
-        if score >= 85 and sym not in running_syms:
-            r_txt = "\n".join([f"  - {r}" for r in res["reasons"]])
-            tp_sl = get_tp_sl_text(mode, res["close"], res["atr"], res["min_px"], res["max_px"])
-            msg = (f"🟢 **TÍN HIỆU MỞ BOT ĐA KHUNG + `TSI(25,13,13)`**\n• Cặp: `{sym}` | Điểm: **{score}/100** ({res['sector']})\n"
-                   f"• Chế độ: **{mode}** | Giá: `{res['close']}`\n• Biên độ: `{res['min_px']}` ➔ `{res['max_px']}` ({res['grids']} lưới)\n"
-                   f"• 1D EMA12/25: `{d['ema12']}`/`{d['ema25']}` | TSI: `{d['tsi']}`/`{d['tsi_sig']}` | ADX: `{d['adx']}`\n"
-                   f"• Gợi ý TP/SL: {tp_sl}\n• Vốn gợi ý: `{res['cap_advice']}`\n\nPhân tích:\n{r_txt}")
-            cb = f"O|{sym.replace('-USDT-SWAP', '')}|{next(iter(mode), 'T')}|{res['min_px']}|{res['max_px']}|{res['grids']}|{res['close']}"
-            await send_to_topic(msg, topic_id=THREAD_SIGNAL, reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("✅ Đã mở bot này trên OKX (Lưu theo dõi)", callback_data=cb)]]))
+            if score >= 85 and sym not in running_syms:
+                r_txt = "\n".join([f"  - {r}" for r in res["reasons"]])
+                tp_sl = get_tp_sl_text(mode, res["close"], res["atr"], res["min_px"], res["max_px"])
+                msg = (f"🟢 **TÍN HIỆU MỞ BOT ĐA KHUNG + `TSI(25,13,13)`**\n• Cặp: `{sym}` | Điểm: **{score}/100** ({res['sector']})\n"
+                       f"• Chế độ: **{mode}** | Giá: `{res['close']}`\n• Biên độ: `{res['min_px']}` ➔ `{res['max_px']}` ({res['grids']} lưới)\n"
+                       f"• 1D EMA12/25: `{d['ema12']}`/`{d['ema25']}` | TSI: `{d['tsi']}`/`{d['tsi_sig']}` | ADX: `{d['adx']}`\n"
+                       f"• Gợi ý TP/SL: {tp_sl}\n• Vốn gợi ý: `{res['cap_advice']}`\n\nPhân tích:\n{r_txt}")
+                cb = f"O|{sym.replace('-USDT-SWAP', '')}|{next(iter(mode), 'T')}|{res['min_px']}|{res['max_px']}|{res['grids']}|{res['close']}"
+                await send_to_topic(msg, topic_id=THREAD_SIGNAL, reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("✅ Đã mở bot này trên OKX (Lưu theo dõi)", callback_data=cb)]]))
 
-    if manual_chat_id and ranking:
-        ranking.sort(reverse=True)
-        top_lines = ["🏆 **TOP 5 ĐIỂM ĐA KHUNG + `TSI(25,13,13)`:**\n"]
-        for sc, sy, sec, md, px, mn, mx, gr in ranking[:5]:
-            icon = "🟢" if sc >= 85 else "🟡"
-            run_tag = " 📌*(Đang chạy)*" if sy in running_syms else ""
-            top_lines.append(f"{icon} `{sy}` ({sec}): **{sc}/100** ({md}){run_tag}\n   └ Giá: `{px}` | Biên: `{mn}` - `{mx}` ({gr} lưới)")
-        await tg_app.bot.send_message(chat_id=manual_chat_id, message_thread_id=manual_thread_id, text="\n".join(top_lines), parse_mode="Markdown")
+        if manual_chat_id:
+            if not ranking:
+                await tg_app.bot.send_message(chat_id=manual_chat_id, message_thread_id=manual_thread_id, text="⚠️ Không tải được dữ liệu từ OKX (Kiểm tra lại danh sách /list).")
+                return
+            ranking.sort(reverse=True)
+            top_lines = ["🏆 **TOP 5 ĐIỂM ĐA KHUNG + `TSI(25,13,13)`:**\n"]
+            for sc, sy, sec, md, px, mn, mx, gr in ranking[:5]:
+                icon = "🟢" if sc >= 85 else "🟡"
+                run_tag = " 📌*(Đang chạy)*" if sy in running_syms else ""
+                top_lines.append(f"{icon} `{sy}` ({sec}): **{sc}/100** ({md}){run_tag}\n   └ Giá: `{px}` | Biên: `{mn}` - `{mx}` ({gr} lưới)")
+            await tg_app.bot.send_message(chat_id=manual_chat_id, message_thread_id=manual_thread_id, text="\n".join(top_lines), parse_mode="Markdown")
+    except Exception as e:
+        print(f"❌ Lỗi scan_market_job: {e}", flush=True)
+        if manual_chat_id:
+            await tg_app.bot.send_message(chat_id=manual_chat_id, message_thread_id=manual_thread_id, text=f"❌ Lỗi khi quét thị trường: `{e}`", parse_mode="Markdown")
 
 async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query; await query.answer()
+    query = update.callback_query
+    await query.answer()
     data_str = query.data or ""
     conn = sqlite3.connect(DB_FILE); c = conn.cursor()
     try:
@@ -346,10 +355,15 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await query.edit_message_text(text=f"🛑 Đã đánh dấu ĐÓNG Bot lưới #{gid}. Đã cập nhật Tin nhắn Ghim.")
             await sync_to_pinned_message()
         elif data_str == "SCAN_NOW":
-            await query.edit_message_text(text="⚡ Đang quét Đa khung + TSI(25,13,13) toàn bộ danh sách...")
-            await scan_market_job(manual_chat_id=query.message.chat_id, manual_thread_id=query.message.message_thread_id)
+            await query.edit_message_text(text="⚡ Đang quét Đa khung + TSI(25,13,13) toàn bộ danh sách (vui lòng chờ ~5 giây)...")
+            tid = getattr(query.message, "message_thread_id", None)
+            asyncio.create_task(scan_market_job(manual_chat_id=query.message.chat_id, manual_thread_id=None if tid == 1 else tid))
+    except Exception as e:
+        print(f"❌ Lỗi button_callback: {e}", flush=True)
+        await query.message.reply_text(f"❌ Lỗi xử lý nút bấm: `{e}`", parse_mode="Markdown")
     finally:
         conn.close()
+
 
 async def daily_health_check():
     conn = sqlite3.connect(DB_FILE)
