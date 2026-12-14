@@ -30,8 +30,7 @@ def _calc_tf_stats(df: pd.DataFrame) -> dict:
     c, h, l = df["close"], df["high"], df["low"]
     ema12 = c.ewm(span=12, adjust=False).mean()
     ema25 = c.ewm(span=25, adjust=False).mean()
-    ema26 = c.ewm(span=26, adjust=False).mean()
-    dif = ema12 - ema26
+    dif = ema12 - c.ewm(span=26, adjust=False).mean()
     dea = dif.ewm(span=9, adjust=False).mean()
     hist = dif - dea
 
@@ -57,8 +56,8 @@ def _calc_tf_stats(df: pd.DataFrame) -> dict:
 
 def calculate_indicators(df_1d: pd.DataFrame, df_3d: pd.DataFrame = None, df_1w: pd.DataFrame = None) -> dict:
     d1 = _calc_tf_stats(df_1d)
-    d3 = _calc_tf_stats(df_3d) if df_3d is not None and len(df_3d) >= 30 else d1
-    w1 = _calc_tf_stats(df_1w) if df_1w is not None and len(df_1w) >= 30 else d3
+    d3 = _calc_tf_stats(df_3d) if df_3d is not None and len(df_3d) >= 26 else d1
+    w1 = _calc_tf_stats(df_1w) if df_1w is not None and len(df_1w) >= 26 else d3
 
     return {
         "close": _px(d1["close"]), "atr": _px(d1["atr"]),
@@ -74,35 +73,31 @@ def evaluate_grid_signal(data: dict) -> tuple:
     close, atr = data["close"], data["atr"]
     reasons = []
 
-    w_bull = w1["ema12"] > w1["ema25"] and w1["pdi"] > w1["mdi"]
-    w_bear = w1["ema12"] < w1["ema25"] and w1["mdi"] > w1["pdi"]
+    w_ok_long = close > w1["ema25"]
+    w_ok_short = close < w1["ema25"]
+    near_ema = abs(close - d1["ema12"]) <= 1.5 * atr
 
-    d3_dist = abs(d3["close"] - d3["ema12"]) / d3["ema12"] * 100
-    d3_long = d3["close"] > d3["ema12"] > d3["ema25"] and d3["pdi"] > d3["mdi"] and d3["adx"] > 20 and d3["dif"] > d3["dea"] and d3_dist <= 4.0
-    d3_short = d3["close"] < d3["ema12"] < d3["ema25"] and d3["mdi"] > d3["pdi"] and d3["adx"] > 20 and d3["dif"] < d3["dea"] and d3_dist <= 4.0
+    d1_long = close > d1["ema12"] > d1["ema25"] and d1["pdi"] > d1["mdi"] and d1["adx"] > 18 and d1["adx"] > d1["prev_adx"] and d1["dif"] > d1["dea"] and near_ema
+    d3_long = d3["close"] > d3["ema12"] > d3["ema25"] and d3["pdi"] > d3["mdi"] and d3["dif"] > d3["dea"]
 
-    dist_1d = abs(d1["close"] - d1["ema12"]) / d1["ema12"] * 100
-    d1_long = d1["close"] > d1["ema12"] > d1["ema25"] and d1["pdi"] > d1["mdi"] and d1["adx"] > 20 and d1["dif"] > d1["dea"] and d1["hist"] > d1["prev_hist"] and dist_1d <= 2.2
-    d1_short = d1["close"] < d1["ema12"] < d1["ema25"] and d1["mdi"] > d1["pdi"] and d1["adx"] > 20 and d1["dif"] < d1["dea"] and d1["hist"] < d1["prev_hist"] and dist_1d <= 2.2
+    d1_short = close < d1["ema12"] < d1["ema25"] and d1["mdi"] > d1["pdi"] and d1["adx"] > 18 and d1["adx"] > d1["prev_adx"] and d1["dif"] < d1["dea"] and near_ema
+    d3_short = d3["close"] < d3["ema12"] < d3["ema25"] and d3["mdi"] > d3["pdi"] and d3["dif"] < d3["dea"]
 
-    if w_bull and d3_long and d1_long:
+    if w_ok_long and d1_long and d3_long:
         score, mode = 95, "Long Grid"
         reasons.append("🚀 ĐỒNG THUẬN 3 KHUNG (1W+3D+1D): Vào 100% vốn + Bật Trailing Up!")
-    elif w_bull and d1_long:
+    elif w_ok_long and d1_long:
         score, mode = 85, "Long Grid"
-        reasons.append("🟢 LONG NHỊP 1 (1W Tăng + 1D Bứt phá): Giải ngân 50% vốn, chờ 3D nhồi nốt 50%.")
-    elif w_bear and d3_short and d1_short:
+        reasons.append("🟢 LONG NHỊP 1 (1W Tăng + 1D Chân sóng): Vào 50% vốn, chờ 3D nhồi nốt 50%.")
+    elif w_ok_short and d1_short and d3_short:
         score, mode = 95, "Short Grid"
         reasons.append("🩸 ĐỒNG THUẬN GIẢM 3 KHUNG (1W+3D+1D): Vào 100% vốn Short Grid!")
-    elif w_bear and d1_short:
+    elif w_ok_short and d1_short:
         score, mode = 85, "Short Grid"
-        reasons.append("🔴 SHORT NHỊP 1 (1W Giảm + 1D Gãy trend): Giải ngân 50% vốn, chờ 3D nhồi nốt 50%.")
-    elif d3["adx"] < 20 and d1["adx"] < 20:
-        score, mode = 82, "Trung tính (Neutral)"
-        reasons.append(f"⚖️ ĐI NGANG ĐA KHUNG (ADX 3D={d3['adx']:.1f}, 1D={d1['adx']:.1f} < 20): Chạy Neutral ăn phí.")
+        reasons.append("🔴 SHORT NHỊP 1 (1W Giảm + 1D Gãy trend): Vào 50% vốn, chờ 3D nhồi nốt 50%.")
     else:
         score, mode = 50, "Trung tính (Neutral)"
-        reasons.append(f"⏳ CHỜ ĐIỂM ĐẸP: Khoảng cách EMA12 (1D={dist_1d:.1f}%, 3D={d3_dist:.1f}%) hoặc MACD chưa đồng thuận.")
+        reasons.append(f"⏳ CHỜ ĐIỂM ĐẸP: ADX 1D={d1['adx']:.1f} | Khoảng cách EMA12={round(abs(close-d1['ema12'])/atr, 2)}xATR.")
 
     reasons.append(f"1D EMA12/25: {round(d1['ema12'],2)} / {round(d1['ema25'],2)} | PDI/MDI: {round(d1['pdi'],1)}/{round(d1['mdi'],1)}")
 
