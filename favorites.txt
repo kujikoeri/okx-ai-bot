@@ -1,4 +1,5 @@
-# === 1. CRYPTO VỐN HÓA LỚN (16 mã) ===
+AAPL-USDT-SWAP
+# 1. Crypto Top (Giao dịch 24/7)
 BTC-USDT-SWAP
 ETH-USDT-SWAP
 SOL-USDT-SWAP
@@ -16,14 +17,14 @@ BCH-USDT-SWAP
 UNI-USDT-SWAP
 AAVE-USDT-SWAP
 
-# === 2. VÀNG / HÀNG HÓA / CHỈ SỐ (5 mã) ===
+# 2. Chỉ số chứng khoán Mỹ (Thay thế cho việc ôm 11 mã Big Tech đồng pha)
 XAU-USDT-SWAP
 XAG-USDT-SWAP
-CL-USDT-SWAP
 US500-USDT-SWAP
 USTEC-USDT-SWAP
+CL-USDT-SWAP
 
-# === 3. CÔNG NGHỆ / BÁN DẪN ĐẦU NGÀNH (10 mã) ===
+# 3. Cổ phiếu Công nghệ / Bán dẫn đầu ngành (Biến động mạnh nhất)
 NVDA-USDT-SWAP
 AAPL-USDT-SWAP
 MSFT-USDT-SWAP
@@ -32,25 +33,17 @@ AMZN-USDT-SWAP
 META-USDT-SWAP
 TSLA-USDT-SWAP
 AMD-USDT-SWAP
+COIN-USDT-SWAP
+GE-USDT-SWAP
 NFLX-USDT-SWAP
 PLTR-USDT-SWAP
+V-USDT-SWAP
 
-# === 4. TÀI CHÍNH (4 mã) ===
-COIN-USDT-SWAP
+# 5. Tài chính, Công nghiệp & Bán lẻ (Phòng thủ, đi ngang cực bền)
 JPM-USDT-SWAP
-GS-USDT-SWAP
-HOOD-USDT-SWAP
-
-# === 5. CÔNG NGHIỆP & BÁN LẺ (5 mã) ===
 GE-USDT-SWAP
-BA-USDT-SWAP
 WMT-USDT-SWAP
-COST-USDT-SWAP
-NKE-USDT-SWAP
 
-# === 6. Y TẾ & DƯỢC PHẨM (5 mã) ===
+# 6. Y tế & Dược phẩm (Độc lập với chu kỳ công nghệ)
 LLY-USDT-SWAP
-UNH-USDT-SWAP
-JNJ-USDT-SWAP
-PFE-USDT-SWAP
-MRK-USDT-SWAP
+ISRG-USDT-SWAP
