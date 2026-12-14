@@ -45,4 +45,3 @@ def remove_favorites(raw_args: list) -> tuple:
     if removed:
         save_okx_favorites([s for s in current if s not in targets])
     return removed, not_found
-s
