@@ -15,6 +15,10 @@ from okx_favorites import get_okx_favorites, add_favorites, remove_favorites
 
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "9234814913:AAF5_vnBsTTi6MzlyYBy-MBWGwIpjaZzrTA")
 CHAT_ID = os.environ.get("CHAT_ID", "575685140")
+THREAD_SIGNAL = int(os.environ.get("THREAD_SIGNAL", 0)) or None
+THREAD_REPORT = int(os.environ.get("THREAD_REPORT", 0)) or None
+THREAD_ALERT = int(os.environ.get("THREAD_ALERT", 0)) or None
+
 DB_FILE = "okx_ai_grid.db"
 TIMEFRAME = "1D"
 VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -62,6 +66,12 @@ def get_tp_sl_text(mode: str, close: float, atr: float, min_px: float, max_px: f
 
 tg_app = Application.builder().token(TELEGRAM_TOKEN).build()
 scheduler = AsyncIOScheduler(timezone="Asia/Ho_Chi_Minh")
+
+async def send_to_topic(text: str, topic_id=None, reply_markup=None):
+    return await tg_app.bot.send_message(
+        chat_id=CHAT_ID, text=text, parse_mode="Markdown",
+        message_thread_id=topic_id, reply_markup=reply_markup
+    )
 async def sync_to_pinned_message():
     try:
         conn = sqlite3.connect(DB_FILE)
@@ -282,7 +292,7 @@ async def analyze_one_symbol(sym: str, sem: asyncio.Semaphore):
             print(f"Lỗi {sym}: {e}")
             return {"ok": False}
 
-async def scan_market_job(manual_chat_id=None):
+async def scan_market_job(manual_chat_id=None, manual_thread_id=None):
     print(f"[{datetime.now().strftime('%H:%M:%S')}] Đang quét Đa khung + TSI(25,13,13) từ OKX...")
     symbols = get_okx_favorites()
     running_syms = get_running_symbols()
@@ -295,6 +305,7 @@ async def scan_market_job(manual_chat_id=None):
         score, sym, mode, d = res["score"], res["sym"], res["mode"], res["data"]
         ranking.append((score, sym, res["sector"], mode, res["close"], res["min_px"], res["max_px"], res["grids"]))
 
+        # Gửi tín hiệu mới vào Topic: 📈 Tín Hiệu Kèo Mới
         if score >= 85 and sym not in running_syms:
             r_txt = "\n".join([f"  - {r}" for r in res["reasons"]])
             tp_sl = get_tp_sl_text(mode, res["close"], res["atr"], res["min_px"], res["max_px"])
@@ -303,7 +314,7 @@ async def scan_market_job(manual_chat_id=None):
                    f"• 1D EMA12/25: `{d['ema12']}`/`{d['ema25']}` | TSI: `{d['tsi']}`/`{d['tsi_sig']}` | ADX: `{d['adx']}`\n"
                    f"• Gợi ý TP/SL: {tp_sl}\n• Vốn gợi ý: `{res['cap_advice']}`\n\nPhân tích:\n{r_txt}")
             cb = f"O|{sym.replace('-USDT-SWAP', '')}|{next(iter(mode), 'T')}|{res['min_px']}|{res['max_px']}|{res['grids']}|{res['close']}"
-            await tg_app.bot.send_message(chat_id=CHAT_ID, text=msg, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("✅ Đã mở bot này trên OKX (Lưu theo dõi)", callback_data=cb)]]))
+            await send_to_topic(msg, topic_id=THREAD_SIGNAL, reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("✅ Đã mở bot này trên OKX (Lưu theo dõi)", callback_data=cb)]]))
 
     if manual_chat_id and ranking:
         ranking.sort(reverse=True)
@@ -312,7 +323,7 @@ async def scan_market_job(manual_chat_id=None):
             icon = "🟢" if sc >= 85 else "🟡"
             run_tag = " 📌*(Đang chạy)*" if sy in running_syms else ""
             top_lines.append(f"{icon} `{sy}` ({sec}): **{sc}/100** ({md}){run_tag}\n   └ Giá: `{px}` | Biên: `{mn}` - `{mx}` ({gr} lưới)")
-        await tg_app.bot.send_message(chat_id=manual_chat_id, text="\n".join(top_lines), parse_mode="Markdown")
+        await tg_app.bot.send_message(chat_id=manual_chat_id, message_thread_id=manual_thread_id, text="\n".join(top_lines), parse_mode="Markdown")
 
 async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query; await query.answer()
@@ -336,7 +347,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await sync_to_pinned_message()
         elif data_str == "SCAN_NOW":
             await query.edit_message_text(text="⚡ Đang quét Đa khung + TSI(25,13,13) toàn bộ danh sách...")
-            await scan_market_job(manual_chat_id=query.message.chat_id)
+            await scan_market_job(manual_chat_id=query.message.chat_id, manual_thread_id=query.message.message_thread_id)
     finally:
         conn.close()
 
@@ -348,7 +359,7 @@ async def daily_health_check():
         try:
             data = calculate_indicators(await asyncio.to_thread(fetch_okx_data, sym, TIMEFRAME))
             pos_pct = round((data["close"] - min_px) / (max_px - min_px) * 100, 1)
-            warns = []
+            warns, is_danger = [], False
 
             if entry_px and entry_px > 0:
                 if mode == "Long Grid" and data["close"] >= entry_px + 2.0 * data["atr"]:
@@ -357,20 +368,22 @@ async def daily_health_check():
                     warns.append(f"🛡️ DỜI SL VỀ HÒA VỐN: Giá đã lãi vượt +2.0xATR so với giá vào (`{entry_px}`)!")
 
             if mode == "Long Grid" and data["close"] < data["ema25"] and data["mdi"] > data["pdi"]:
-                warns.append(f"🚨 EARLY EXIT LONG: Giá thủng EMA25 ({data['ema25']}) + MDI cắt lên PDI!")
+                warns.append(f"🚨 EARLY EXIT LONG: Giá thủng EMA25 ({data['ema25']}) + MDI cắt lên PDI!"); is_danger = True
             elif mode == "Short Grid" and data["close"] > data["ema25"] and data["pdi"] > data["mdi"]:
-                warns.append(f"🚨 EARLY EXIT SHORT: Giá vượt EMA25 ({data['ema25']}) + PDI cắt lên MDI!")
+                warns.append(f"🚨 EARLY EXIT SHORT: Giá vượt EMA25 ({data['ema25']}) + PDI cắt lên MDI!"); is_danger = True
             elif mode.startswith("Trung") and data["adx"] > 25:
-                warns.append(f"⚠️ SÓNG MẠNH (ADX 1D = {data['adx']}): Cân nhắc đóng Bot Neutral!")
+                warns.append(f"⚠️ SÓNG MẠNH (ADX 1D = {data['adx']}): Cân nhắc đóng Bot Neutral!"); is_danger = True
             if data["d1"]["adx"] > 40 and data["d1"]["adx"] < data["d1"]["prev_adx"]:
                 warns.append(f"💰 CHỐT LỜI LƯỚI: ADX đạt đỉnh ({data['adx']}) và đang quay đầu giảm!")
 
-            is_exit = any("EARLY EXIT" in w or "SÓNG MẠNH" in w for w in warns)
-            status = "🔴 NÊN ĐÓNG BOT" if is_exit else ("🟡 KHÓA LÃI / THEO DÕI" if warns else "🟢 TIẾP TỤC GIỮ BOT")
+            target_topic = THREAD_ALERT if is_danger else THREAD_REPORT
+            header = "‼️ **CẢNH BÁO RỦI RO / ĐÓNG BOT KHẨN**" if is_danger else "📊 **BÁO CÁO QUẢN LÝ BOT LƯỚI**"
+            status = "🔴 NÊN ĐÓNG BOT NGAY" if is_danger else ("🟡 KHÓA LÃI / THEO DÕI" if warns else "🟢 TIẾP TỤC GIỮ BOT")
             detail = "\n".join([f"  {w}" for w in warns]) if warns else "  ✅ Cấu trúc EMA12/25, TSI & DMI khung 1D vẫn an toàn."
-            rep = (f"📊 **BÁO CÁO QUẢN LÝ BOT LƯỚI (ID #{gid})**\n• Cặp: `{sym}` | {mode} | **{status}**\n"
+
+            rep = (f"{header} (ID #{gid})\n• Cặp: `{sym}` | {mode} | **{status}**\n"
                    f"• Giá: `{data['close']}` (Vị trí: {pos_pct}%) | EMA25: `{data['ema25']}` | TSI: `{data['tsi']}`/`{data['tsi_sig']}`\n\nĐánh giá:\n{detail}")
-            await tg_app.bot.send_message(chat_id=CHAT_ID, text=rep, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🛑 Đã đóng bot này trên OKX", callback_data=f"C|{gid}")]]))
+            await send_to_topic(rep, topic_id=target_topic, reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🛑 Đã đóng bot này trên OKX", callback_data=f"C|{gid}")]]))
         except Exception as e:
             print(f"Lỗi kiểm tra #{gid}: {e}")
 
@@ -402,7 +415,7 @@ async def main():
     scheduler.add_job(scan_market_job, 'cron', hour=7, minute=3)
     scheduler.add_job(daily_health_check, 'cron', hour=7, minute=5)
     scheduler.start()
-    print("🚀 AI Bot Lưới Đa Khung + TSI(25,13,13) đã sẵn sàng!")
+    print("🚀 AI Bot Lưới Đa Khung + TSI(25,13,13) + 4 Topic đã sẵn sàng!")
     await scan_market_job()
     while True:
         await asyncio.sleep(3600)
