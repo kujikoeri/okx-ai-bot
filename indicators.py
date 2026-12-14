@@ -4,7 +4,7 @@ import pandas as pd
 import numpy as np
 
 OKX_BASE_URL = "https://okx.com"
-MIN_GRID_STEP_PCT = 0.45  # Bước lưới tối ưu cho sóng lớn 1D/3D (%)
+MIN_GRID_STEP_PCT = 0.45
 
 def _px(x: float) -> float:
     return round(float(x), 8)
@@ -54,6 +54,7 @@ def _calc_tf_stats(df: pd.DataFrame) -> dict:
         "pdi": float(pdi.iloc[-1]), "mdi": float(mdi.iloc[-1]),
         "adx": float(adx.iloc[-1]), "prev_adx": float(adx.iloc[-2]),
     }
+
 def calculate_indicators(df_1d: pd.DataFrame, df_3d: pd.DataFrame = None, df_1w: pd.DataFrame = None) -> dict:
     d1 = _calc_tf_stats(df_1d)
     d3 = _calc_tf_stats(df_3d) if df_3d is not None and len(df_3d) >= 30 else d1
@@ -61,7 +62,7 @@ def calculate_indicators(df_1d: pd.DataFrame, df_3d: pd.DataFrame = None, df_1w:
 
     return {
         "close": _px(d1["close"]), "atr": _px(d1["atr"]),
-        "adx": round(d1["adx"], 1), "rci_26": round(d1["hist"], 4),  # Giữ tương thích biến cũ
+        "adx": round(d1["adx"], 1), "rci_26": round(d1["hist"], 4),
         "ema12": _px(d1["ema12"]), "ema25": _px(d1["ema25"]),
         "pdi": round(d1["pdi"], 1), "mdi": round(d1["mdi"], 1),
         "hist": round(d1["hist"], 4), "prev_hist": round(d1["prev_hist"], 4),
@@ -73,18 +74,17 @@ def evaluate_grid_signal(data: dict) -> tuple:
     close, atr = data["close"], data["atr"]
     reasons = []
 
-    # 1. Xác định xu hướng 3 khung
     w_bull = w1["ema12"] > w1["ema25"] and w1["pdi"] > w1["mdi"]
     w_bear = w1["ema12"] < w1["ema25"] and w1["mdi"] > w1["pdi"]
 
-    d3_long = d3["close"] > d3["ema12"] > d3["ema25"] and d3["pdi"] > d3["mdi"] and d3["adx"] > 20 and d3["dif"] > d3["dea"]
-    d3_short = d3["close"] < d3["ema12"] < d3["ema25"] and d3["mdi"] > d3["pdi"] and d3["adx"] > 20 and d3["dif"] < d3["dea"]
+    d3_dist = abs(d3["close"] - d3["ema12"]) / d3["ema12"] * 100
+    d3_long = d3["close"] > d3["ema12"] > d3["ema25"] and d3["pdi"] > d3["mdi"] and d3["adx"] > 20 and d3["dif"] > d3["dea"] and d3_dist <= 4.0
+    d3_short = d3["close"] < d3["ema12"] < d3["ema25"] and d3["mdi"] > d3["pdi"] and d3["adx"] > 20 and d3["dif"] < d3["dea"] and d3_dist <= 4.0
 
     dist_1d = abs(d1["close"] - d1["ema12"]) / d1["ema12"] * 100
-    d1_long = d1["close"] > d1["ema12"] > d1["ema25"] and d1["pdi"] > d1["mdi"] and d1["adx"] > 20 and d1["hist"] > d1["prev_hist"] and dist_1d <= 3.0
-    d1_short = d1["close"] < d1["ema12"] < d1["ema25"] and d1["mdi"] > d1["pdi"] and d1["adx"] > 20 and d1["hist"] < d1["prev_hist"] and dist_1d <= 3.0
+    d1_long = d1["close"] > d1["ema12"] > d1["ema25"] and d1["pdi"] > d1["mdi"] and d1["adx"] > 20 and d1["dif"] > d1["dea"] and d1["hist"] > d1["prev_hist"] and dist_1d <= 2.2
+    d1_short = d1["close"] < d1["ema12"] < d1["ema25"] and d1["mdi"] > d1["pdi"] and d1["adx"] > 20 and d1["dif"] < d1["dea"] and d1["hist"] < d1["prev_hist"] and dist_1d <= 2.2
 
-    # 2. Chấm điểm & Phân bổ vốn Đa khung
     if w_bull and d3_long and d1_long:
         score, mode = 95, "Long Grid"
         reasons.append("🚀 ĐỒNG THUẬN 3 KHUNG (1W+3D+1D): Vào 100% vốn + Bật Trailing Up!")
@@ -102,11 +102,10 @@ def evaluate_grid_signal(data: dict) -> tuple:
         reasons.append(f"⚖️ ĐI NGANG ĐA KHUNG (ADX 3D={d3['adx']:.1f}, 1D={d1['adx']:.1f} < 20): Chạy Neutral ăn phí.")
     else:
         score, mode = 50, "Trung tính (Neutral)"
-        reasons.append(f"⏳ LỆCH PHA: 1W {'Tăng' if w_bull else 'Giảm'}, ADX 1D={d1['adx']:.1f} (Chưa đủ 4 đk).")
+        reasons.append(f"⏳ CHỜ ĐIỂM ĐẸP: Khoảng cách EMA12 (1D={dist_1d:.1f}%, 3D={d3_dist:.1f}%) hoặc MACD chưa đồng thuận.")
 
     reasons.append(f"1D EMA12/25: {round(d1['ema12'],2)} / {round(d1['ema25'],2)} | PDI/MDI: {round(d1['pdi'],1)}/{round(d1['mdi'],1)}")
 
-    # 3. Tính biên độ lưới rộng cho khung 1D/3D
     if mode == "Long Grid":
         min_px, max_px = close - 2.2 * atr, close + 4.5 * atr
     elif mode == "Short Grid":
