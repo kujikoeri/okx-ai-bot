@@ -188,6 +188,8 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await help_command(update, context)
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+
+
     txt = ("📖 **TRỢ LÝ BOT LƯỚI ĐA KHUNG + TSI(25,13,13)**\n\n"
            "• `/status` — Xem bot đang chạy & Quét Top 5 Đa khung.\n"
            "• `/grid <MÃ>` — Phân tích `1W - 3D - 1D + TSI` cho 1 mã (VD: `/grid BTC`).\n"
@@ -195,6 +197,11 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
            "• `/remove <MÃ1> <MÃ2>...` — Xóa bớt mã (VD: `/remove TSLA META`).\n"
            "• `/list` — Xem toàn bộ danh sách mã đang tự động quét.")
     await update.message.reply_text(txt, parse_mode="Markdown")
+
+async def id_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    cid = update.effective_chat.id
+    tid = getattr(update.effective_message, "message_thread_id", None)
+    await update.message.reply_text(f"📌 CHAT_ID: `{cid}`\n🧵 THREAD_ID: `{tid}`", parse_mode="Markdown")
 
 async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     conn = sqlite3.connect(DB_FILE)
@@ -416,7 +423,7 @@ async def main():
     cmds = [
         ("start", start_command), ("help", help_command), ("status", status_command),
         ("grid", grid_command), ("list", list_symbols_command),
-        ("add", add_symbol_command), ("remove", remove_symbol_command)
+        ("add", add_symbol_command), ("remove", remove_symbol_command), ("id", id_command)
     ]
     for cmd, fn in cmds:
         tg_app.add_handler(CommandHandler(cmd, fn))
