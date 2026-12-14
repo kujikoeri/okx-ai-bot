@@ -68,10 +68,18 @@ tg_app = Application.builder().token(TELEGRAM_TOKEN).build()
 scheduler = AsyncIOScheduler(timezone="Asia/Ho_Chi_Minh")
 
 async def send_to_topic(text: str, topic_id=None, reply_markup=None):
-    return await tg_app.bot.send_message(
-        chat_id=CHAT_ID, text=text, parse_mode="Markdown",
-        message_thread_id=topic_id, reply_markup=reply_markup
-    )
+    tid = None if topic_id in (None, 0, 1) else topic_id
+    try:
+        return await tg_app.bot.send_message(
+            chat_id=CHAT_ID, text=text, parse_mode="Markdown",
+            message_thread_id=tid, reply_markup=reply_markup
+        )
+    except Exception:
+        return await tg_app.bot.send_message(
+            chat_id=CHAT_ID, text=text, parse_mode="Markdown",
+            reply_markup=reply_markup
+        )
+
 async def sync_to_pinned_message():
     try:
         conn = sqlite3.connect(DB_FILE)
