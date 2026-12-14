@@ -58,6 +58,7 @@ def _calc_tf_stats(df: pd.DataFrame) -> dict:
         "dif": float(dif.iloc[-1]), "dea": float(dea.iloc[-1]),
         "hist": float(hist.iloc[-1]), "prev_hist": float(hist.iloc[-2]),
         "tsi": float(tsi.iloc[-1]), "tsi_sig": float(tsi_sig.iloc[-1]),
+        "prev_tsi": float(tsi.iloc[-2]),
         "pdi": float(pdi.iloc[-1]), "mdi": float(mdi.iloc[-1]),
         "adx": float(adx.iloc[-1]), "prev_adx": float(adx.iloc[-2]),
     }
@@ -84,14 +85,18 @@ def evaluate_grid_signal(data: dict) -> tuple:
     w_ok_long = close > w1["ema25"]
     w_ok_short = close < w1["ema25"]
     near_ema = abs(close - d1["ema12"]) <= 1.5 * atr
+    adx_zone = 18 < d1["adx"] < 35 and d1["adx"] > d1["prev_adx"]
 
-    tsi_l = d1["tsi"] > d1["tsi_sig"] and d1["tsi"] > -15
-    tsi_s = d1["tsi"] < d1["tsi_sig"] and d1["tsi"] < 15
+    tsi_l = d1["tsi"] > d1["tsi_sig"] and d1["tsi"] >= d1["prev_tsi"] and d1["tsi"] > -15
+    tsi_s = d1["tsi"] < d1["tsi_sig"] and d1["tsi"] <= d1["prev_tsi"] and d1["tsi"] < 15
 
-    d1_long = close > d1["ema12"] > d1["ema25"] and d1["pdi"] > d1["mdi"] and d1["adx"] > 18 and d1["adx"] > d1["prev_adx"] and d1["dif"] > d1["dea"] and tsi_l and near_ema
+    macd_l = d1["dif"] > d1["dea"] and d1["hist"] >= d1["prev_hist"] * 0.85
+    macd_s = d1["dif"] < d1["dea"] and d1["hist"] <= d1["prev_hist"] * 0.85
+
+    d1_long = close > d1["ema12"] > d1["ema25"] and d1["pdi"] > d1["mdi"] and adx_zone and macd_l and tsi_l and near_ema
     d3_long = d3["close"] > d3["ema12"] > d3["ema25"] and d3["pdi"] > d3["mdi"] and d3["dif"] > d3["dea"]
 
-    d1_short = close < d1["ema12"] < d1["ema25"] and d1["mdi"] > d1["pdi"] and d1["adx"] > 18 and d1["adx"] > d1["prev_adx"] and d1["dif"] < d1["dea"] and tsi_s and near_ema
+    d1_short = close < d1["ema12"] < d1["ema25"] and d1["mdi"] > d1["pdi"] and adx_zone and macd_s and tsi_s and near_ema
     d3_short = d3["close"] < d3["ema12"] < d3["ema25"] and d3["mdi"] > d3["pdi"] and d3["dif"] < d3["dea"]
 
     if w_ok_long and d1_long and d3_long:
@@ -108,7 +113,7 @@ def evaluate_grid_signal(data: dict) -> tuple:
         reasons.append("🔴 SHORT NHỊP 1 + TSI (1W Giảm + 1D Gãy trend): Vào 50% vốn, chờ 3D nhồi nốt 50%.")
     else:
         score, mode = 50, "Trung tính (Neutral)"
-        reasons.append(f"⏳ CHỜ ĐIỂM ĐẸP: ADX={d1['adx']:.1f} | TSI={d1['tsi']:.1f}/{d1['tsi_sig']:.1f} | Cách EMA12={round(abs(close-d1['ema12'])/atr, 2)}xATR.")
+        reasons.append(f"⏳ CHỜ ĐIỂM ĐẸP: ADX={d1['adx']:.1f} (Chuẩn 18-35) | TSI={d1['tsi']:.1f}/{d1['tsi_sig']:.1f} | Cách EMA12={round(abs(close-d1['ema12'])/atr, 2)}xATR.")
 
     reasons.append(f"1D EMA12/25: {round(d1['ema12'],2)} / {round(d1['ema25'],2)} | TSI: {round(d1['tsi'],1)} / {round(d1['tsi_sig'],1)}")
 
