@@ -6,6 +6,7 @@ from datetime import datetime
 from indicators import calculate_indicators, evaluate_grid_signal
 
 OKX_BASE_URL = "https://okx.com"
+COLS = ["ts", "date", "open", "high", "low", "close", "vol"]
 
 def _fetch_hist(inst_id: str, bar: str, start_year: int = 2021) -> pd.DataFrame:
     url = f"{OKX_BASE_URL}/api/v5/market/history-candles"
@@ -25,6 +26,8 @@ def _fetch_hist(inst_id: str, bar: str, start_year: int = 2021) -> pd.DataFrame:
         for i in data:
             ts = int(i[0])
             if ts < start_ms:
+                if not rows:
+                    return pd.DataFrame(columns=COLS)
                 return pd.DataFrame(rows).sort_values("ts").reset_index(drop=True)
             rows.append({
                 "ts": ts, "date": datetime.fromtimestamp(ts / 1000).strftime("%Y-%m-%d"),
@@ -33,6 +36,9 @@ def _fetch_hist(inst_id: str, bar: str, start_year: int = 2021) -> pd.DataFrame:
             })
         after_ts = data[-1][0]
         time.sleep(0.12)
+
+    if not rows:
+        return pd.DataFrame(columns=COLS)
     return pd.DataFrame(rows).sort_values("ts").reset_index(drop=True)
 
 def run_telegram_backtest(raw_sym: str, cap_info: str = "100$ | Đòn bẩy 2.5x") -> str:
@@ -50,7 +56,6 @@ def run_telegram_backtest(raw_sym: str, cap_info: str = "100$ | Đòn bẩy 2.5x
 
     if len(df_1d) < 40:
         return f"⚠️ Không đủ dữ liệu lịch sử trên OKX cho mã `{sym}`."
-
     trades, in_pos, pos = [], False, {}
     valid_df = df_1d[df_1d["date"] >= "2021-01-01"]
     start_idx = max(35, int(valid_df.index[0])) if not valid_df.empty else 35
@@ -61,8 +66,10 @@ def run_telegram_backtest(raw_sym: str, cap_info: str = "100$ | Đòn bẩy 2.5x
         sub_1d = df_1d.iloc[max(0, i - 120):i + 1]
         if len(sub_1d) < 35:
             continue
+        sub_3d = df_3d[df_3d["ts"] <= cur_ts].tail(100) if not df_3d.empty else pd.DataFrame(columns=COLS)
+        sub_1w = df_1w[df_1w["ts"] <= cur_ts].tail(100) if not df_1w.empty else pd.DataFrame(columns=COLS)
         try:
-            data = calculate_indicators(sub_1d, df_3d[df_3d["ts"] <= cur_ts].tail(100), df_1w[df_1w["ts"] <= cur_ts].tail(100))
+            data = calculate_indicators(sub_1d, sub_3d, sub_1w)
         except Exception:
             continue
 
