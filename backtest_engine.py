@@ -8,17 +8,18 @@ from indicators import calculate_indicators, evaluate_grid_signal
 OKX_BASE_URL = "https://okx.com"
 COLS = ["ts", "date", "open", "high", "low", "close", "vol"]
 
-def _fetch_hist(inst_id: str, bar: str, start_year: int = 2021) -> pd.DataFrame:
+def _fetch_hist_1d(inst_id: str, start_year: int = 2020) -> pd.DataFrame:
     url = f"{OKX_BASE_URL}/api/v5/market/history-candles"
     rows, after_ts = [], ""
     start_ms = int(datetime(start_year, 1, 1).timestamp() * 1000)
 
-    while True:
-        params = {"instId": inst_id, "bar": bar, "limit": "100"}
+    for _ in range(15):  # Tối đa 15 lần gọi (15 x 300 = 4,500 ngày > 12 năm)
+        params = {"instId": inst_id, "bar": "1D", "limit": "300"}
         if after_ts:
             params["after"] = after_ts
         try:
-            data = requests.get(url, params=params, timeout=10).json().get("data", [])
+            resp = requests.get(url, params=params, timeout=8).json()
+            data = resp.get("data", [])
         except Exception:
             break
         if not data:
@@ -26,20 +27,28 @@ def _fetch_hist(inst_id: str, bar: str, start_year: int = 2021) -> pd.DataFrame:
         for i in data:
             ts = int(i[0])
             if ts < start_ms:
-                if not rows:
-                    return pd.DataFrame(columns=COLS)
-                return pd.DataFrame(rows).sort_values("ts").reset_index(drop=True)
+                return pd.DataFrame(rows, columns=COLS).sort_values("ts").reset_index(drop=True)
             rows.append({
                 "ts": ts, "date": datetime.fromtimestamp(ts / 1000).strftime("%Y-%m-%d"),
                 "open": float(i[1]), "high": float(i[2]), "low": float(i[3]),
                 "close": float(i[4]), "vol": float(i[5]),
             })
         after_ts = data[-1][0]
-        time.sleep(0.12)
+        time.sleep(0.05)
 
-    if not rows:
+    return pd.DataFrame(rows, columns=COLS).sort_values("ts").reset_index(drop=True)
+
+def _build_higher_tf(df_1d: pd.DataFrame, rule: str) -> pd.DataFrame:
+    if df_1d.empty:
         return pd.DataFrame(columns=COLS)
-    return pd.DataFrame(rows).sort_values("ts").reset_index(drop=True)
+    tmp = df_1d.copy()
+    tmp["dt"] = pd.to_datetime(tmp["ts"], unit="ms")
+    tmp = tmp.set_index("dt")
+    agg = tmp.resample(rule).agg({
+        "ts": "last", "date": "last", "open": "first",
+        "high": "max", "low": "min", "close": "last", "vol": "sum"
+    }).dropna().reset_index(drop=True)
+    return agg[COLS]
 
 def run_telegram_backtest(raw_sym: str, cap_info: str = "100$ | Đòn bẩy 2.5x") -> str:
     sym = raw_sym.upper().strip()
@@ -50,12 +59,13 @@ def run_telegram_backtest(raw_sym: str, cap_info: str = "100$ | Đòn bẩy 2.5x
     lev = float(m.group(1)) if m else 2.5
     capital = 100.0
 
-    df_1d = _fetch_hist(sym, "1D", 2020)
-    df_3d = _fetch_hist(sym, "3D", 2020)
-    df_1w = _fetch_hist(sym, "1W", 2020)
-
+    df_1d = _fetch_hist_1d(sym, 2020)
     if len(df_1d) < 40:
         return f"⚠️ Không đủ dữ liệu lịch sử trên OKX cho mã `{sym}`."
+
+    df_3d = _build_higher_tf(df_1d, "3D")
+    df_1w = _build_higher_tf(df_1d, "W-MON")
+
     trades, in_pos, pos = [], False, {}
     valid_df = df_1d[df_1d["date"] >= "2021-01-01"]
     start_idx = max(35, int(valid_df.index[0])) if not valid_df.empty else 35
@@ -63,11 +73,9 @@ def run_telegram_backtest(raw_sym: str, cap_info: str = "100$ | Đòn bẩy 2.5x
     for i in range(start_idx, len(df_1d)):
         row = df_1d.iloc[i]
         cur_ts, cur_date, cur_close = row["ts"], row["date"], row["close"]
-        sub_1d = df_1d.iloc[max(0, i - 120):i + 1]
-        if len(sub_1d) < 35:
-            continue
-        sub_3d = df_3d[df_3d["ts"] <= cur_ts].tail(100) if not df_3d.empty else pd.DataFrame(columns=COLS)
-        sub_1w = df_1w[df_1w["ts"] <= cur_ts].tail(100) if not df_1w.empty else pd.DataFrame(columns=COLS)
+        sub_1d = df_1d.iloc[max(0, i - 100):i + 1]
+        sub_3d = df_3d[df_3d["ts"] <= cur_ts].tail(80)
+        sub_1w = df_1w[df_1w["ts"] <= cur_ts].tail(80)
         try:
             data = calculate_indicators(sub_1d, sub_3d, sub_1w)
         except Exception:
