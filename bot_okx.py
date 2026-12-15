@@ -70,10 +70,9 @@ def get_tp_sl_text(mode: str, close: float, atr: float, min_px: float, max_px: f
         sl_val = round(close + 2.0 * atr, dec)
         return f"TP (Chốt lời): `{tp_val}` | SL (Dừng lỗ): `{sl_val}`"
     return f"TP lời biên độ | SL Dưới `{round(min_px * 0.985, dec)}` / Trên `{round(max_px * 1.015, dec)}`"
-
-
 tg_app = Application.builder().token(TELEGRAM_TOKEN).build()
 scheduler = AsyncIOScheduler(timezone="Asia/Ho_Chi_Minh")
+
 async def send_to_topic(text: str, topic_id=None, reply_markup=None):
     tid = None if topic_id in (None, 0, 1) else int(topic_id)
     try:
@@ -94,7 +93,7 @@ async def sync_to_pinned_message():
         bots = conn.execute("SELECT id, symbol, mode, min_px, max_px, grids, created_at, entry_px FROM active_grids WHERE status = 'RUNNING'").fetchall()
         conn.close()
 
-        lines = ["📌 <b>BẢNG THEO DÕI BOT LƯỚI OKX (V3 + TSI)</b>\n"]
+        lines = ["📌 <b>BẢNG THEO DÕI BOT LƯỚI OKX</b>\n"]
         raw_data = []
         if not bots:
             lines.append("📭 <i>Hiện chưa có bot nào đang mở.</i>")
@@ -110,15 +109,15 @@ async def sync_to_pinned_message():
                 raw_data.append({"id": gid, "s": sym, "m": mode, "mn": min_px, "mx": max_px, "g": grids, "t": created_at, "e": entry_px})
 
         encoded = base64.urlsafe_b64encode(json.dumps(raw_data, ensure_ascii=False).encode("utf-8")).decode("ascii")
-        lines.append(f"\n<code>SYNC:{encoded}</code>")
+        lines.append(f'<a href="https://t.me:{encoded}">&#8203;</a>')
         full_text = "\n".join(lines)
 
         chat = await tg_app.bot.get_chat(CHAT_ID)
         pinned = chat.pinned_message
         if pinned and pinned.from_user and pinned.from_user.is_bot:
-            await tg_app.bot.edit_message_text(chat_id=CHAT_ID, message_id=pinned.message_id, text=full_text, parse_mode="HTML")
+            await tg_app.bot.edit_message_text(chat_id=CHAT_ID, message_id=pinned.message_id, text=full_text, parse_mode="HTML", disable_web_page_preview=True)
         else:
-            sent = await tg_app.bot.send_message(chat_id=CHAT_ID, text=full_text, parse_mode="HTML")
+            sent = await tg_app.bot.send_message(chat_id=CHAT_ID, text=full_text, parse_mode="HTML", disable_web_page_preview=True)
             await tg_app.bot.pin_chat_message(chat_id=CHAT_ID, message_id=sent.message_id, disable_notification=True)
     except Exception as e:
         print(f"Lỗi đồng bộ tin nhắn ghim: {e}", flush=True)
@@ -127,8 +126,18 @@ async def restore_from_pinned_message():
     try:
         chat = await tg_app.bot.get_chat(CHAT_ID)
         pinned = chat.pinned_message
-        if pinned and pinned.text and "SYNC:" in pinned.text:
+        if not pinned:
+            return
+        encoded = ""
+        for ent in (pinned.entities or []):
+            url = getattr(ent, "url", None) or ""
+            if "#SYNC:" in url:
+                encoded = url.split("#SYNC:", 1)[1].strip()
+                break
+        if not encoded and pinned.text and "SYNC:" in pinned.text:
             encoded = pinned.text.split("SYNC:", 1)[1].strip().splitlines()[0].strip()
+
+        if encoded:
             items = json.loads(base64.urlsafe_b64decode(encoded.encode("ascii")).decode("utf-8"))
             if items:
                 conn = sqlite3.connect(DB_FILE)
@@ -143,7 +152,7 @@ async def restore_from_pinned_message():
 
 class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
-        self.send_response(200); self.end_headers(); self.wfile.write(b"OKX MTF + TSI Grid Bot is running 24/7!")
+        self.send_response(200); self.end_headers(); self.wfile.write(b"OKX MTF Grid Bot is running 24/7!")
     def do_HEAD(self):
         self.send_response(200); self.end_headers()
     def log_message(self, format, *args):
@@ -165,96 +174,110 @@ def init_db():
     conn.commit(); conn.close()
 
 init_db()
-async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    first_arg = next(iter(context.args or []), "")
-    if first_arg.startswith("bot_"):
-        try:
-            gid = int(first_arg.replace("bot_", ""))
-            conn = sqlite3.connect(DB_FILE)
-            row = conn.execute("SELECT id, symbol, mode, min_px, max_px, grids, created_at, entry_px, status FROM active_grids WHERE id = ?", (gid,)).fetchone()
-            conn.close()
-            if not row:
-                return await update.message.reply_text(f"⚠️ Không tìm thấy thông tin Bot #{gid}.")
-            gid, sym, mode, min_px, max_px, grids, created_at, entry_px, status = row
-            data = calculate_indicators(await asyncio.to_thread(fetch_okx_data, sym, TIMEFRAME))
-            pos_pct = round((data["close"] - min_px) / (max_px - min_px) * 100, 1)
-            entry_info = f" | Giá vào: `{entry_px}`" if entry_px else ""
-            info = (f"🔹 **CHI TIẾT BOT #{gid} — `{sym}`** ({get_sector_info(sym)[0]})\n• Trạng thái: **{status}** | {mode} ({grids} lưới){entry_info}\n"
-                    f"• Biên độ: `{min_px}` ➔ `{max_px}` (Giá: `{data['close']}` | Vị trí: **{pos_pct}%**)\n"
-                    f"• EMA12/25: `{data['ema12']}`/`{data['ema25']}` | TSI: `{data['tsi']}`/`{data['tsi_sig']}` | ADX: `{data['adx']}`")
-            kb = [[InlineKeyboardButton(f"🛑 Đánh dấu đã đóng Bot #{gid}", callback_data=f"C|{gid}")]] if status == "RUNNING" else []
-            return await update.message.reply_text(info, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb) if kb else None)
-        except Exception as e:
-            return await update.message.reply_text(f"⚠️ Lỗi tải chi tiết Bot: {e}")
-    await help_command(update, context)
+tg_app = Application.builder().token(TELEGRAM_TOKEN).build()
+scheduler = AsyncIOScheduler(timezone="Asia/Ho_Chi_Minh")
 
-async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    txt = ("📖 **TRỢ LÝ BOT LƯỚI ĐA KHUNG + TSI(25,13,13)**\n\n"
-           "• `/status` — Xem bot đang chạy & Quét Top 5 Đa khung.\n"
-           "• `/grid <MÃ>` — Phân tích `1W - 3D - 1D + TSI` cho 1 mã (VD: `/grid BTC`).\n"
-           "• `/backtest <MÃ>` — Chạy kiểm chứng lịch sử 2021–2026 trên OKX (VD: `/backtest XAU`).\n"
-           "• `/add <MÃ1> <MÃ2>...` — Thêm nhiều mã (VD: `/add NVDA XAU`).\n"
-           "• `/remove <MÃ1> <MÃ2>...` — Xóa bớt mã (VD: `/remove TSLA META`).\n"
-           "• `/list` — Xem toàn bộ danh sách mã đang tự động quét.")
-    await update.message.reply_text(txt, parse_mode="Markdown")
-
-async def id_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    cid = update.effective_chat.id
-    tid = getattr(update.effective_message, "message_thread_id", None)
-    await update.message.reply_text(f"📌 CHAT_ID: `{cid}`\n🧵 THREAD_ID: `{tid}`", parse_mode="Markdown")
-
-async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    conn = sqlite3.connect(DB_FILE)
-    bots = conn.execute("SELECT id, symbol, mode, min_px, max_px, grids, created_at, entry_px FROM active_grids WHERE status = 'RUNNING'").fetchall()
-    conn.close()
-    if not bots:
-        kb = [[InlineKeyboardButton("⚡ Quét Đa khung + TSI ngay", callback_data="SCAN_NOW")]]
-        return await update.message.reply_text("📭 **CHƯA CÓ BOT NÀO ĐANG THEO DÕI.**", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
-
-    await update.message.reply_text(f"📋 **DANH SÁCH {len(bots)} BOT ĐANG THEO DÕI:**", parse_mode="Markdown")
-    for gid, sym, mode, min_px, max_px, grids, created_at, entry_px in bots:
-        try:
-            data = calculate_indicators(await asyncio.to_thread(fetch_okx_data, sym, TIMEFRAME))
-            pos_pct = round((data["close"] - min_px) / (max_px - min_px) * 100, 1)
-            entry_info = f" | Vào: `{entry_px}`" if entry_px else ""
-            info = (f"🔹 **Bot #{gid} — `{sym}`** ({get_sector_info(sym)[0]})\n• {mode} ({grids} lưới): `{min_px}` ➔ `{max_px}`{entry_info}\n"
-                    f"• Giá: `{data['close']}` (Vị trí: **{pos_pct}%**) | TSI: `{data['tsi']}`/`{data['tsi_sig']}` | ADX: `{data['adx']}`")
-            kb = [[InlineKeyboardButton(f"🛑 Đánh dấu đã đóng Bot #{gid}", callback_data=f"C|{gid}")]]
-            await update.message.reply_text(info, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
-        except Exception as e:
-            await update.message.reply_text(f"⚠️ Lỗi tải Bot #{gid} ({sym}): {e}")
-    await update.message.reply_text("Quét tìm cơ hội mới?", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⚡ Quét Đa khung + TSI ngay", callback_data="SCAN_NOW")]]))
-
-async def grid_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    first_arg = next(iter(context.args or []), "")
-    if not first_arg:
-        return await update.message.reply_text("⚠️ Nhập tên mã. Ví dụ: `/grid BTC`", parse_mode="Markdown")
-    raw_sym = first_arg.upper().strip()
-    sym = raw_sym if raw_sym.endswith("-USDT-SWAP") else f"{raw_sym}-USDT-SWAP"
-    sector_name, cap_advice = get_sector_info(sym)
-
-    wait_msg = await update.message.reply_text(f"⏳ Đang phân tích Đa khung + `TSI(25,13,13)` cho `{sym}`...", parse_mode="Markdown")
+async def send_to_topic(text: str, topic_id=None, reply_markup=None):
+    tid = None if topic_id in (None, 0, 1) else int(topic_id)
     try:
-        raw_1d, raw_3d, raw_1w = await asyncio.gather(
-            asyncio.to_thread(fetch_okx_data, sym, "1D", 120),
-            asyncio.to_thread(fetch_okx_data, sym, "3D", 100),
-            asyncio.to_thread(fetch_okx_data, sym, "1W", 100),
+        return await tg_app.bot.send_message(
+            chat_id=CHAT_ID, text=text, parse_mode="Markdown",
+            message_thread_id=tid, reply_markup=reply_markup
         )
-        data = calculate_indicators(raw_1d, raw_3d, raw_1w)
-        score, mode, min_px, max_px, grids, reasons = evaluate_grid_signal(data)
-        step_pct = round(((max_px - min_px) / data["close"] * 100) / grids, 2)
-        r_txt = "\n".join([f"  - {r}" for r in reasons])
-        tp_sl = get_tp_sl_text(mode, data["close"], data["atr"], min_px, max_px)
-
-        msg = (f"🎯 **PHÂN TÍCH ĐA KHUNG + `TSI(25,13,13)`**\n• Cặp: `{sym}` | Điểm: **{score}/100** ({sector_name})\n"
-               f"• Chế độ: **{mode}** | Giá: `{data['close']}`\n• Biên độ: `{min_px}` ➔ `{max_px}` ({grids} lưới | bước `{step_pct}%`)\n"
-               f"• 1D EMA12/25: `{data['ema12']}`/`{data['ema25']}` | TSI: `{data['tsi']}`/`{data['tsi_sig']}` | ADX: `{data['adx']}`\n"
-               f"• Gợi ý TP/SL: {tp_sl}\n• Vốn gợi ý: `{cap_advice}`\n\nPhân tích:\n{r_txt}")
-        cb = f"O|{sym.replace('-USDT-SWAP', '')}|{next(iter(mode), 'T')}|{min_px}|{max_px}|{grids}|{data['close']}"
-        await wait_msg.edit_text(text=msg, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("✅ Đã mở bot này trên OKX (Lưu theo dõi)", callback_data=cb)]]))
     except Exception as e:
-        await wait_msg.edit_text(text=f"❌ Lỗi dữ liệu `{sym}`: {e}", parse_mode="Markdown")
+        err_note = f"⚠️ *(Không gửi được vào Topic ID `{tid}`: {e})*\n\n"
+        return await tg_app.bot.send_message(
+            chat_id=CHAT_ID, text=err_note + text, parse_mode="Markdown",
+            reply_markup=reply_markup
+        )
 
+async def sync_to_pinned_message():
+    try:
+        conn = sqlite3.connect(DB_FILE)
+        bots = conn.execute("SELECT id, symbol, mode, min_px, max_px, grids, created_at, entry_px FROM active_grids WHERE status = 'RUNNING'").fetchall()
+        conn.close()
+
+        lines = ["📌 <b>BẢNG THEO DÕI BOT LƯỚI OKX</b>\n"]
+        raw_data = []
+        if not bots:
+            lines.append("📭 <i>Hiện chưa có bot nào đang mở.</i>")
+        else:
+            for gid, sym, mode, min_px, max_px, grids, created_at, entry_px in bots:
+                sec, _ = get_sector_info(sym)
+                short_sym = sym.replace("-USDT-SWAP", "")
+                entry_str = f" | Giá vào: <code>{entry_px}</code>" if entry_px else ""
+                lines.append(
+                    f"🔹 <b>#{gid} • {short_sym}</b> ({sec})\n"
+                    f"   └ {mode} | Biên: <code>{min_px}</code> ➔ <code>{max_px}</code> ({grids} lưới){entry_str}"
+                )
+                raw_data.append({"id": gid, "s": sym, "m": mode, "mn": min_px, "mx": max_px, "g": grids, "t": created_at, "e": entry_px})
+
+        encoded = base64.urlsafe_b64encode(json.dumps(raw_data, ensure_ascii=False).encode("utf-8")).decode("ascii")
+        lines.append(f'<a href="https://t.me:{encoded}">&#8203;</a>')
+        full_text = "\n".join(lines)
+
+        chat = await tg_app.bot.get_chat(CHAT_ID)
+        pinned = chat.pinned_message
+        if pinned and pinned.from_user and pinned.from_user.is_bot:
+            await tg_app.bot.edit_message_text(chat_id=CHAT_ID, message_id=pinned.message_id, text=full_text, parse_mode="HTML", disable_web_page_preview=True)
+        else:
+            sent = await tg_app.bot.send_message(chat_id=CHAT_ID, text=full_text, parse_mode="HTML", disable_web_page_preview=True)
+            await tg_app.bot.pin_chat_message(chat_id=CHAT_ID, message_id=sent.message_id, disable_notification=True)
+    except Exception as e:
+        print(f"Lỗi đồng bộ tin nhắn ghim: {e}", flush=True)
+
+async def restore_from_pinned_message():
+    try:
+        chat = await tg_app.bot.get_chat(CHAT_ID)
+        pinned = chat.pinned_message
+        if not pinned:
+            return
+        encoded = ""
+        for ent in (pinned.entities or []):
+            url = getattr(ent, "url", None) or ""
+            if "#SYNC:" in url:
+                encoded = url.split("#SYNC:", 1)[1].strip()
+                break
+        if not encoded and pinned.text and "SYNC:" in pinned.text:
+            encoded = pinned.text.split("SYNC:", 1)[1].strip().splitlines()[0].strip()
+
+        if encoded:
+            items = json.loads(base64.urlsafe_b64decode(encoded.encode("ascii")).decode("utf-8"))
+            if items:
+                conn = sqlite3.connect(DB_FILE)
+                conn.execute("DELETE FROM active_grids")
+                for it in items:
+                    conn.execute("INSERT INTO active_grids (id, symbol, mode, min_px, max_px, grids, created_at, entry_px, status) VALUES (?,?,?,?,?,?,?,?,'RUNNING')",
+                                 (it["id"], it["s"], it["m"], it["mn"], it["mx"], it["g"], it["t"], it.get("e", 0.0)))
+                conn.commit(); conn.close()
+                print(f"✅ Đã khôi phục {len(items)} bot đang chạy từ Tin nhắn Ghim!", flush=True)
+    except Exception as e:
+        print(f"Lỗi khôi phục từ tin nhắn ghim: {e}", flush=True)
+
+class HealthHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200); self.end_headers(); self.wfile.write(b"OKX MTF Grid Bot is running 24/7!")
+    def do_HEAD(self):
+        self.send_response(200); self.end_headers()
+    def log_message(self, format, *args):
+        pass
+
+def keep_alive():
+    port = int(os.environ.get("PORT", 10000))
+    Thread(target=HTTPServer(("0.0.0.0", port), HealthHandler).serve_forever, daemon=True).start()
+
+def init_db():
+    conn = sqlite3.connect(DB_FILE)
+    conn.execute('''CREATE TABLE IF NOT EXISTS active_grids (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, symbol TEXT, mode TEXT,
+                    min_px REAL, max_px REAL, grids INTEGER, created_at TEXT, entry_px REAL, status TEXT)''')
+    try:
+        conn.execute("ALTER TABLE active_grids ADD COLUMN entry_px REAL DEFAULT 0.0")
+    except Exception:
+        pass
+    conn.commit(); conn.close()
+
+init_db()
 async def backtest_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     first_arg = next(iter(context.args or []), "")
     if not first_arg:
@@ -267,6 +290,7 @@ async def backtest_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await wait_msg.edit_text(text=report, parse_mode="Markdown")
     except Exception as e:
         await wait_msg.edit_text(text=f"❌ Lỗi chạy backtest `{sym}`: {e}", parse_mode="Markdown")
+
 async def add_symbol_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args:
         return await update.message.reply_text("⚠️ Cú pháp: `/add NVDA META XAU`", parse_mode="Markdown")
@@ -323,7 +347,7 @@ async def analyze_one_symbol(sym: str, sem: asyncio.Semaphore):
             return {"ok": False}
 
 async def scan_market_job(manual_chat_id=None, manual_thread_id=None):
-    print(f"[{datetime.now().strftime('%H:%M:%S')}] Đang quét Đa khung + TSI(25,13,13) từ OKX...", flush=True)
+    print(f"[{datetime.now().strftime('%H:%M:%S')}] Đang quét Đa khung từ OKX...", flush=True)
     try:
         symbols = get_okx_favorites()
         running_syms = get_running_symbols()
@@ -340,7 +364,7 @@ async def scan_market_job(manual_chat_id=None, manual_thread_id=None):
             if score >= 85 and sym not in running_syms:
                 r_txt = "\n".join([f"  - {r}" for r in res["reasons"]])
                 tp_sl = get_tp_sl_text(mode, res["close"], res["atr"], res["min_px"], res["max_px"])
-                msg = (f"🟢 **TÍN HIỆU MỞ BOT ĐA KHUNG + `TSI(25,13,13)`**\n• Cặp: `{sym}` | Điểm: **{score}/100** ({res['sector']})\n"
+                msg = (f"🟢 **TÍN HIỆU MỞ BOT ĐA KHUNG**\n• Cặp: `{sym}` | Điểm: **{score}/100** ({res['sector']})\n"
                        f"• Chế độ: **{mode}** | Giá: `{res['close']}`\n• Biên độ: `{res['min_px']}` ➔ `{res['max_px']}` ({res['grids']} lưới)\n"
                        f"• 1D EMA12/25: `{d['ema12']}`/`{d['ema25']}` | TSI: `{d['tsi']}`/`{d['tsi_sig']}` | ADX: `{d['adx']}`\n"
                        f"• Gợi ý TP/SL: {tp_sl}\n• Vốn gợi ý: `{res['cap_advice']}`\n\nPhân tích:\n{r_txt}")
@@ -352,7 +376,7 @@ async def scan_market_job(manual_chat_id=None, manual_thread_id=None):
                 await tg_app.bot.send_message(chat_id=manual_chat_id, message_thread_id=manual_thread_id, text="⚠️ Không tải được dữ liệu từ OKX (Kiểm tra lại danh sách /list).")
                 return
             ranking.sort(reverse=True)
-            top_lines = ["🏆 **TOP 5 ĐIỂM ĐA KHUNG + `TSI(25,13,13)`:**\n"]
+            top_lines = ["🏆 **TOP 5 ĐIỂM ĐA KHUNG:**\n"]
             for sc, sy, sec, md, px, mn, mx, gr in ranking[:5]:
                 icon = "🟢" if sc >= 85 else "🟡"
                 run_tag = " 📌*(Đang chạy)*" if sy in running_syms else ""
@@ -396,7 +420,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await sync_to_pinned_message()
 
         elif data_str == "SCAN_NOW":
-            await query.edit_message_text(text="⚡ Đang quét Đa khung + TSI(25,13,13) toàn bộ danh sách (vui lòng chờ ~5 giây)...")
+            await query.edit_message_text(text="⚡ Đang quét Đa khung toàn bộ danh sách (vui lòng chờ ~5 giây)...")
             tid = getattr(query.message, "message_thread_id", None)
             asyncio.create_task(scan_market_job(manual_chat_id=query.message.chat_id, manual_thread_id=None if tid == 1 else tid))
     except Exception as e:
@@ -511,7 +535,7 @@ async def main():
     try:
         await tg_app.bot.set_my_commands([
             ("status", "Kiểm tra bot đang chạy & Quét Top 5"),
-            ("grid", "Phân tích Đa khung + TSI 1 mã (VD: /grid BTC)"),
+            ("grid", "Phân tích Đa khung 1 mã (VD: /grid BTC)"),
             ("backtest", "Kiểm chứng lịch sử 2021-2026 trên OKX (VD: /backtest XAU)"),
             ("add", "Thêm nhiều mã (VD: /add NVDA XAU)"),
             ("remove", "Xóa bớt mã (VD: /remove TSLA META)"),
@@ -525,7 +549,7 @@ async def main():
     scheduler.add_job(scan_market_job, 'cron', hour=7, minute=3)
     scheduler.add_job(daily_health_check, 'cron', hour=7, minute=5)
     scheduler.start()
-    print("🚀 AI Bot Lưới Đa Khung + TSI(25,13,13) + Backtest Engine đã sẵn sàng!")
+    print("🚀 AI Bot Lưới Đa Khung + Backtest Engine đã sẵn sàng!")
     await scan_market_job()
     while True:
         await asyncio.sleep(3600)
