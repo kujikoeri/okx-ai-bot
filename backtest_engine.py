@@ -108,30 +108,47 @@ def run_telegram_backtest(raw_sym: str, cap_info: str = "100$ | Đòn bẩy 2.5x
             if score >= 85 and mode in ("Long Grid", "Short Grid"):
                 in_pos = True
                 sl_px = cur_close - 2.0 * data["atr"] if mode == "Long Grid" else cur_close + 2.0 * data["atr"]
-                pos = {"entry_date": cur_date, "mode": mode, "entry_px": cur_close, "sl_px": sl_px, "min_px": min_px, "max_px": max_px, "grid_bonus": 0.0}
+                pos = {
+                    "entry_date": cur_date, "mode": mode, "entry_px": cur_close,
+                    "sl_px": sl_px, "min_px": min_px, "max_px": max_px,
+                    "grid_bonus": 0.0, "days": 0
+                }
         else:
-            pos["grid_bonus"] += ((row["high"] - row["low"]) / cur_close * 100) * 0.22 * (lev / 2.0)
+            pos["days"] += 1
             exit_reason, exit_px = None, cur_close
+
             if pos["mode"] == "Long Grid":
                 if row["low"] <= pos["sl_px"]:
                     exit_reason, exit_px = "SL Cứng", pos["sl_px"]
+                elif row["high"] >= pos["max_px"]:
+                    exit_reason, exit_px = "Chạm đỉnh biên", pos["max_px"]
                 elif cur_close < data["ema25"] and data["mdi"] > data["pdi"]:
                     exit_reason = "Early Exit"
-                elif cur_close >= pos["max_px"]:
-                    exit_reason = "Chạm đỉnh biên"
             else:
                 if row["high"] >= pos["sl_px"]:
                     exit_reason, exit_px = "SL Cứng", pos["sl_px"]
+                elif row["low"] <= pos["min_px"]:
+                    exit_reason, exit_px = "Chạm đáy biên", pos["min_px"]
                 elif cur_close > data["ema25"] and data["pdi"] > data["mdi"]:
                     exit_reason = "Early Exit"
-                elif cur_close <= pos["min_px"]:
-                    exit_reason = "Chạm đáy biên"
+
+            # Chỉ cộng lãi lưới nếu ngày đó không dính SL cứng (dao động thực trong biên)
+            if exit_reason != "SL Cứng":
+                eff_high = min(row["high"], pos["max_px"])
+                eff_low = max(row["low"], pos["min_px"])
+                if eff_high > eff_low:
+                    pos["grid_bonus"] += ((eff_high - eff_low) / cur_close * 100) * 0.22 * (lev / 2.0)
 
             if exit_reason:
                 raw_pct = ((exit_px - pos["entry_px"]) / pos["entry_px"] * 100) if pos["mode"] == "Long Grid" else ((pos["entry_px"] - exit_px) / pos["entry_px"] * 100)
-                roi_pct = round(raw_pct * lev * 0.65 + pos["grid_bonus"] - 0.15 * lev, 2)
+                total_fee_pct = (0.15 + pos["days"] * 0.07) * lev
+                roi_pct = round(raw_pct * lev * 0.65 + pos["grid_bonus"] - total_fee_pct, 2)
                 fixed_usd = round(INITIAL_CAPITAL * roi_pct / 100.0, 2)
-                trades.append({"yr": cur_date[:4], "open": pos["entry_date"][5:], "close": cur_date[5:], "side": "LONG" if pos["mode"] == "Long Grid" else "SHORT", "roi": roi_pct, "pnl": fixed_usd})
+                trades.append({
+                    "yr": cur_date[:4], "open": pos["entry_date"][5:], "close": cur_date[5:],
+                    "days": pos["days"], "side": "LONG" if pos["mode"] == "Long Grid" else "SHORT",
+                    "roi": roi_pct, "pnl": fixed_usd
+                })
                 in_pos = False
 
     if not trades:
@@ -145,7 +162,7 @@ def run_telegram_backtest(raw_sym: str, cap_info: str = "100$ | Đòn bẩy 2.5x
     c50 = _simulate_compound(roi_list, 0.50)
 
     lines = [
-        f"📊 **BACKTEST SONG KIẾM (TSI + MACD): {sym}**",
+        f"📊 **BACKTEST SONG KIẾM (Đã trừ phí & Funding): {sym}**",
         f"• Vốn gốc: `100$` | Đòn bẩy: `{lev}x` | Tổng: **{len(df)} lệnh** (Win: **{wr}%**)\n",
         "💰 **So sánh Quản lý vốn (Trần 2,000$/bot):**",
         f"  1️⃣ Cố định `100$` (Rút 100%): **{tot_fixed:+,.2f}$**",
@@ -159,5 +176,5 @@ def run_telegram_backtest(raw_sym: str, cap_info: str = "100$ | Đòn bẩy 2.5x
     lines.append("\n🕒 **5 lệnh gần nhất (Vốn 100$):**")
     for _, r in df.tail(5).iterrows():
         icon = "🟢" if r["pnl"] >= 0 else "🔴"
-        lines.append(f"  {icon} `{r['open']}→{r['close']}` | {r['side']} | **{r['pnl']:+.2f}$**")
+        lines.append(f"  {icon} `{r['open']}→{r['close']}` ({r['days']}d) | {r['side']} | **{r['pnl']:+.2f}$**")
     return "\n".join(lines)
