@@ -15,8 +15,8 @@ from indicators import fetch_okx_data, calculate_indicators, evaluate_grid_signa
 from okx_favorites import get_okx_favorites, add_favorites, remove_favorites
 from backtest_engine import run_telegram_backtest
 
-TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "9234814913:AAF5_vnBsTTi6MzlyYBy-MBWGwIpjaZzrTA")
-CHAT_ID = os.environ.get("CHAT_ID", "575685140")
+TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
+CHAT_ID = os.environ.get("CHAT_ID", "")
 THREAD_SIGNAL = int(os.environ.get("THREAD_SIGNAL", 0)) or None
 THREAD_REPORT = int(os.environ.get("THREAD_REPORT", 0)) or None
 THREAD_ALERT = int(os.environ.get("THREAD_ALERT", 0)) or None
@@ -438,7 +438,7 @@ async def daily_health_check():
             data = calculate_indicators(await asyncio.to_thread(fetch_okx_data, sym, TIMEFRAME))
             pos_pct = round((data["close"] - min_px) / (max_px - min_px) * 100, 1)
             pnl_text = estimate_grid_pnl(sym, mode, entry_px, data["close"], data["atr"], created_at)
-            warns, is_danger = [], False
+            warns, is_danger, is_tp = [], False, False
 
             if entry_px and entry_px > 0:
                 if mode == "Long Grid" and data["close"] >= entry_px + 2.0 * data["atr"]:
@@ -446,18 +446,24 @@ async def daily_health_check():
                 elif mode == "Short Grid" and data["close"] <= entry_px - 2.0 * data["atr"]:
                     warns.append(f"🛡️ DỜI SL VỀ HÒA VỐN: Giá đã lãi vượt +2.0xATR so với giá vào (`{entry_px}`)!")
 
+            if mode == "Long Grid" and data["close"] >= max_px:
+                warns.append(f"🎯 CHẠM ĐỈNH BIÊN LƯỚI (`{max_px}`): Cân nhắc chốt lời toàn bộ hoặc bật Trailing Up!"); is_tp = True
+            elif mode == "Short Grid" and data["close"] <= min_px:
+                warns.append(f"🎯 CHẠM ĐÁY BIÊN LƯỚI (`{min_px}`): Cân nhắc chốt lời toàn bộ vị thế!"); is_tp = True
+
             if mode == "Long Grid" and data["close"] < data["ema25"] and data["mdi"] > data["pdi"]:
                 warns.append(f"🚨 EARLY EXIT LONG: Giá thủng EMA25 ({data['ema25']}) + MDI cắt lên PDI!"); is_danger = True
             elif mode == "Short Grid" and data["close"] > data["ema25"] and data["pdi"] > data["mdi"]:
                 warns.append(f"🚨 EARLY EXIT SHORT: Giá vượt EMA25 ({data['ema25']}) + PDI cắt lên MDI!"); is_danger = True
             elif mode.startswith("Trung") and data["adx"] > 25:
                 warns.append(f"⚠️ SÓNG MẠNH (ADX 1D = {data['adx']}): Cân nhắc đóng Bot Neutral!"); is_danger = True
+
             if data["d1"]["adx"] > 40 and data["d1"]["adx"] < data["d1"]["prev_adx"]:
-                warns.append(f"💰 CHỐT LỜI LƯỚI: ADX đạt đỉnh ({data['adx']}) và đang quay đầu giảm!")
+                warns.append(f"📈 ADX ĐẠT ĐỈNH ({data['adx']}): Tiếp tục gồng sóng theo biên lưới (đã tắt chốt non ở ADX 40).")
 
             target_topic = THREAD_ALERT if is_danger else THREAD_REPORT
             header = "‼️ **CẢNH BÁO RỦI RO / ĐÓNG BOT KHẨN**" if is_danger else "📊 **BÁO CÁO QUẢN LÝ BOT LƯỚI**"
-            status = "🔴 NÊN ĐÓNG BOT NGAY" if is_danger else ("🟡 KHÓA LÃI / THEO DÕI" if warns else "🟢 TIẾP TỤC GIỮ BOT")
+            status = "🔴 NÊN ĐÓNG BOT NGAY" if is_danger else ("💰 CHẠM MỤC TIÊU CHỐT LỜI" if is_tp else ("🟡 GỒNG SÓNG / KHÓA HÒA VỐN" if warns else "🟢 TIẾP TỤC GIỮ BOT"))
             detail = "\n".join([f"  {w}" for w in warns]) if warns else "  ✅ Cấu trúc EMA12/25, TSI & DMI khung 1D vẫn an toàn."
 
             rep = (f"{header} (ID #{gid})\n"
