@@ -51,22 +51,6 @@ def _build_higher_tf(df_1d: pd.DataFrame, rule: str) -> pd.DataFrame:
     }).dropna().reset_index(drop=True)
     return agg[COLS]
 
-def _check_early_reversal(data: dict, close_px: float):
-    d1 = data["d1"]
-    adx, prev_adx = d1["adx"], d1["prev_adx"]
-    ema12, ema25 = d1["ema12"], data["ema25"]
-    pdi, mdi = data["pdi"], data["mdi"]
-    hist, prev_hist = d1["hist"], d1["prev_hist"]
-    atr = data["atr"]
-
-    if not (14.0 <= adx <= 18.5 and adx > prev_adx):
-        return 0, "Neutral", 0.0, 0.0
-    if close_px > max(ema12, ema25) and pdi > mdi and hist > 0 and hist > prev_hist:
-        return 86, "Long Grid", round(min(close_px - 2.2 * atr, close_px * 0.965), 4), round(max(close_px + 6.0 * atr, close_px * 1.045), 4)
-    if close_px < min(ema12, ema25) and mdi > pdi and hist < 0 and hist < prev_hist:
-        return 86, "Short Grid", round(min(close_px - 6.0 * atr, close_px * 0.955), 4), round(max(close_px + 2.2 * atr, close_px * 1.035), 4)
-    return 0, "Neutral", 0.0, 0.0
-
 def _simulate_compound(roi_list: list, ratio: float, cap_limit: float = MAX_CAPITAL_CAP) -> dict:
     bot_cap, withdrawn, eq = INITIAL_CAPITAL, 0.0, []
     for pct in roi_list:
@@ -121,9 +105,6 @@ def run_telegram_backtest(raw_sym: str, cap_info: str = "100$ | Đòn bẩy 2.5x
 
         if not in_pos:
             score, mode, min_px, max_px, _, _ = evaluate_grid_signal(data)
-            if score < 85 or mode not in ("Long Grid", "Short Grid"):
-                score, mode, min_px, max_px = _check_early_reversal(data, cur_close)
-
             if score >= 85 and mode in ("Long Grid", "Short Grid"):
                 in_pos = True
                 sl_px = cur_close - 2.0 * data["atr"] if mode == "Long Grid" else cur_close + 2.0 * data["atr"]
@@ -154,7 +135,7 @@ def run_telegram_backtest(raw_sym: str, cap_info: str = "100$ | Đòn bẩy 2.5x
                 in_pos = False
 
     if not trades:
-        return f"📭 Không có lệnh nào khớp chuẩn >=85đ cho `{sym}`."
+        return f"📭 Không có lệnh nào khớp chuẩn Song kiếm TSI + MACD cho `{sym}`."
 
     df = pd.DataFrame(trades)
     tot_fixed = round(df["pnl"].sum(), 2)
@@ -164,7 +145,7 @@ def run_telegram_backtest(raw_sym: str, cap_info: str = "100$ | Đòn bẩy 2.5x
     c50 = _simulate_compound(roi_list, 0.50)
 
     lines = [
-        f"📊 **BACKTEST ĐA KỊCH BẢN: {sym}**",
+        f"📊 **BACKTEST SONG KIẾM (TSI + MACD): {sym}**",
         f"• Vốn gốc: `100$` | Đòn bẩy: `{lev}x` | Tổng: **{len(df)} lệnh** (Win: **{wr}%**)\n",
         "💰 **So sánh Quản lý vốn (Trần 2,000$/bot):**",
         f"  1️⃣ Cố định `100$` (Rút 100%): **{tot_fixed:+,.2f}$**",

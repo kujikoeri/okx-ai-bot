@@ -6,8 +6,12 @@ import numpy as np
 OKX_BASE_URL = "https://okx.com"
 MIN_GRID_STEP_PCT = 0.45
 
-def _px(x: float) -> float:
+def _fmt_px(x: float) -> float:
     return round(float(x), 8)
+
+def _calc_grids(close: float, min_px: float, max_px: float) -> int:
+    span_pct = (max_px - min_px) / close * 100
+    return max(10, min(60, int(span_pct / MIN_GRID_STEP_PCT)))
 
 def fetch_okx_data(inst_id: str, bar: str = "1D", limit: int = 120) -> pd.DataFrame:
     url = f"{OKX_BASE_URL}/api/v5/market/candles"
@@ -69,9 +73,9 @@ def calculate_indicators(df_1d: pd.DataFrame, df_3d: pd.DataFrame = None, df_1w:
     w1 = _calc_tf_stats(df_1w) if df_1w is not None and len(df_1w) >= 35 else d3
 
     return {
-        "close": _px(d1["close"]), "atr": _px(d1["atr"]),
+        "close": _fmt_px(d1["close"]), "atr": _fmt_px(d1["atr"]),
         "adx": round(d1["adx"], 1), "rci_26": round(d1["tsi"], 2),
-        "ema12": _px(d1["ema12"]), "ema25": _px(d1["ema25"]),
+        "ema12": _fmt_px(d1["ema12"]), "ema25": _fmt_px(d1["ema25"]),
         "pdi": round(d1["pdi"], 1), "mdi": round(d1["mdi"], 1),
         "hist": round(d1["hist"], 4), "prev_hist": round(d1["prev_hist"], 4),
         "tsi": round(d1["tsi"], 2), "tsi_sig": round(d1["tsi_sig"], 2),
@@ -79,66 +83,71 @@ def calculate_indicators(df_1d: pd.DataFrame, df_3d: pd.DataFrame = None, df_1w:
     }
 
 def evaluate_grid_signal(data: dict) -> tuple:
-    d1, d3, w1 = data["d1"], data["d3"], data["w1"]
-    close, atr = data["close"], data["atr"]
-    reasons = []
+    d1, d3, w1 = data["d1"], data.get("d3"), data.get("w1")
+    close, atr = d1["close"], d1["atr"]
+    ema12, ema25 = d1["ema12"], d1["ema25"]
+    adx, prev_adx, pdi, mdi = d1["adx"], d1["prev_adx"], d1["pdi"], d1["mdi"]
+    tsi, tsi_sig = d1["tsi"], d1["tsi_sig"]
+    hist, prev_hist = d1["hist"], d1["prev_hist"]
 
-    w_ok_long = close > w1["ema25"]
-    w_ok_short = close < w1["ema25"]
-    near_ema = abs(close - d1["ema12"]) <= 1.5 * atr
-    adx_zone = 18 < d1["adx"] < 35 and d1["adx"] > d1["prev_adx"]
+    # 1. BẮT CHÂN SÓNG SỚM (86đ - Biên 6.0x ATR, Song kiếm TSI + MACD)
+    if 14.0 <= adx <= 18.5 and adx > prev_adx:
+        if close > max(ema12, ema25) and pdi > mdi and tsi > tsi_sig and hist > 0 and hist > prev_hist:
+            min_px = _fmt_px(min(close - 2.2 * atr, close * 0.965))
+            max_px = _fmt_px(max(close + 6.0 * atr, close * 1.045))
+            return 86, "Long Grid", min_px, max_px, _calc_grids(close, min_px, max_px), [
+                f"🚀 CHÂN SÓNG SỚM LONG (86đ): ADX ngóc lên ({round(adx,2)}) + Giá vượt EMA12/25",
+                f"🔥 Song kiếm động lượng: TSI ({round(tsi,2)}) > Signal ({round(tsi_sig,2)}) & MACD Hist xanh ({round(hist,4)})"
+            ]
 
-    tsi_l = d1["tsi"] > d1["tsi_sig"] and d1["tsi"] >= d1["prev_tsi"] and d1["tsi"] > -15
-    tsi_s = d1["tsi"] < d1["tsi_sig"] and d1["tsi"] <= d1["prev_tsi"] and d1["tsi"] < 15
+        if close < min(ema12, ema25) and mdi > pdi and tsi < tsi_sig and hist < 0 and hist < prev_hist:
+            min_px = _fmt_px(min(close - 6.0 * atr, close * 0.955))
+            max_px = _fmt_px(max(close + 2.2 * atr, close * 1.035))
+            return 86, "Short Grid", min_px, max_px, _calc_grids(close, min_px, max_px), [
+                f"🚀 CHÂN SÓNG SỚM SHORT (86đ): ADX ngóc lên ({round(adx,2)}) + Giá thủng EMA12/25",
+                f"🔥 Song kiếm động lượng: TSI ({round(tsi,2)}) < Signal ({round(tsi_sig,2)}) & MACD Hist đỏ ({round(hist,4)})"
+            ]
 
-    macd_l = d1["dif"] > d1["dea"] and d1["hist"] >= d1["prev_hist"] * 0.85
-    macd_s = d1["dif"] < d1["dea"] and d1["hist"] <= d1["prev_hist"] * 0.85
+    # 2. ĐA KHUNG CHUẨN (85 - 95đ)
+    is_bull_1d = close > ema12 and ema12 > ema25 and pdi > mdi and tsi > tsi_sig and tsi > 0 and hist > 0
+    is_bear_1d = close < ema12 and ema12 < ema25 and mdi > pdi and tsi < tsi_sig and tsi < 0 and hist < 0
 
-    d1_long = close > d1["ema12"] > d1["ema25"] and d1["pdi"] > d1["mdi"] and adx_zone and macd_l and tsi_l and near_ema
-    d3_long = d3["close"] > d3["ema12"] > d3["ema25"] and d3["pdi"] > d3["mdi"] and d3["dif"] > d3["dea"]
+    if adx > 25 and is_bull_1d:
+        score = 85
+        reasons = [
+            f"📈 1D Tăng chuẩn: Giá ({_fmt_px(close)}) > EMA12 ({_fmt_px(ema12)}) > EMA25 ({_fmt_px(ema25)}) | ADX: {round(adx,1)}",
+            f"⚡ Song kiếm TSI + MACD: TSI ({round(tsi,2)}) > Signal ({round(tsi_sig,2)}) & MACD Hist > 0 ({round(hist,4)})"
+        ]
+        if d3 and d3["close"] > d3["ema25"] and d3["pdi"] > d3["mdi"]:
+            score += 5
+            reasons.append("✅ 3D Đồng thuận tăng (Giá > EMA25 & PDI > MDI)")
+        if w1 and w1["close"] > w1["ema25"] and w1["pdi"] > w1["mdi"]:
+            score += 5
+            reasons.append("✅ 1W Đồng thuận tăng dài hạn")
+        min_px = _fmt_px(min(close - 2.0 * atr, close * 0.97))
+        max_px = _fmt_px(max(close + 4.5 * atr, close * 1.04))
+        return score, "Long Grid", min_px, max_px, _calc_grids(close, min_px, max_px), reasons
 
-    d1_short = close < d1["ema12"] < d1["ema25"] and d1["mdi"] > d1["pdi"] and adx_zone and macd_s and tsi_s and near_ema
-    d3_short = d3["close"] < d3["ema12"] < d3["ema25"] and d3["mdi"] > d3["pdi"] and d3["dif"] < d3["dea"]
+    if adx > 25 and is_bear_1d:
+        score = 85
+        reasons = [
+            f"📉 1D Giảm chuẩn: Giá ({_fmt_px(close)}) < EMA12 ({_fmt_px(ema12)}) < EMA25 ({_fmt_px(ema25)}) | ADX: {round(adx,1)}",
+            f"⚡ Song kiếm TSI + MACD: TSI ({round(tsi,2)}) < Signal ({round(tsi_sig,2)}) & MACD Hist < 0 ({round(hist,4)})"
+        ]
+        if d3 and d3["close"] < d3["ema25"] and d3["mdi"] > d3["pdi"]:
+            score += 5
+            reasons.append("✅ 3D Đồng thuận giảm (Giá < EMA25 & MDI > PDI)")
+        if w1 and w1["close"] < w1["ema25"] and w1["mdi"] > w1["pdi"]:
+            score += 5
+            reasons.append("✅ 1W Đồng thuận giảm dài hạn")
+        min_px = _fmt_px(min(close - 4.5 * atr, close * 0.96))
+        max_px = _fmt_px(max(close + 2.0 * atr, close * 1.03))
+        return score, "Short Grid", min_px, max_px, _calc_grids(close, min_px, max_px), reasons
 
-    if w_ok_long and d1_long and d3_long:
-        score, mode = 95, "Long Grid"
-        reasons.append("🚀 ĐỒNG THUẬN 3 KHUNG + TSI (1W+3D+1D): Vào 100% vốn + Bật Trailing Up!")
-    elif w_ok_long and d1_long:
-        score, mode = 85, "Long Grid"
-        reasons.append("🟢 LONG NHỊP 1 + TSI (1W Tăng + 1D Chân sóng): Vào 50% vốn, chờ 3D nhồi nốt 50%.")
-    elif w_ok_short and d1_short and d3_short:
-        score, mode = 95, "Short Grid"
-        reasons.append("🩸 ĐỒNG THUẬN GIẢM 3 KHUNG + TSI (1W+3D+1D): Vào 100% vốn Short Grid!")
-    elif w_ok_short and d1_short:
-        score, mode = 85, "Short Grid"
-        reasons.append("🔴 SHORT NHỊP 1 + TSI (1W Giảm + 1D Gãy trend): Vào 50% vốn, chờ 3D nhồi nốt 50%.")
-    else:
-        score, mode = 50, "Trung tính (Neutral)"
-        reasons.append(f"⏳ CHỜ ĐIỂM ĐẸP: ADX={d1['adx']:.1f} (Chuẩn 18-35) | TSI={d1['tsi']:.1f}/{d1['tsi_sig']:.1f} | Cách EMA12={round(abs(close-d1['ema12'])/atr, 2)}xATR.")
-
-    reasons.append(f"1D EMA12/25: {round(d1['ema12'],2)} / {round(d1['ema25'],2)} | TSI: {round(d1['tsi'],1)} / {round(d1['tsi_sig'],1)}")
-
-    if mode == "Long Grid":
-        min_px, max_px = close - 2.2 * atr, close + 4.5 * atr
-    elif mode == "Short Grid":
-        min_px, max_px = close - 4.5 * atr, close + 2.2 * atr
-    else:
-        min_px, max_px = close - 3.2 * atr, close + 3.2 * atr
-
-    # --- BỔ SUNG BỘ LỌC BẮT CHÂN SÓNG SỚM (REVERSAL ENTRY) ---
-    if score < 85 or mode not in ("Long Grid", "Short Grid"):
-        if close > 0 and atr > 0 and (14.0 <= d1["adx"] <= 18.5) and (d1["adx"] > d1["prev_adx"]):
-            if close > max(d1["ema12"], d1["ema25"]) and d1["pdi"] > d1["mdi"] and d1["hist"] > 0 and d1["hist"] > d1["prev_hist"]:
-                score, mode = 86, "Long Grid"
-                min_px = min(close - 2.2 * atr, close * 0.965)
-                max_px = max(close + 6.0 * atr, close * 1.045)
-                reasons.insert(0, f"⚡ CHÂN SÓNG SỚM LONG (ADX {d1['adx']:.1f} ngóc lên + Vượt EMA25 + MACD mở rộng)")
-            elif close < min(d1["ema12"], d1["ema25"]) and d1["mdi"] > d1["pdi"] and d1["hist"] < 0 and d1["hist"] < d1["prev_hist"]:
-                score, mode = 86, "Short Grid"
-                min_px = min(close - 6.0 * atr, close * 0.955)
-                max_px = max(close + 2.2 * atr, close * 1.035)
-                reasons.insert(0, f"⚡ CHÂN SÓNG SỚM SHORT (ADX {d1['adx']:.1f} ngóc lên + Thủng EMA25 + MACD mở rộng)")
-
-    span_pct = (max_px - min_px) / close * 100
-    grids = int(np.clip(round(span_pct / MIN_GRID_STEP_PCT), 20, 60))
-    return score, mode, _px(min_px), _px(max_px), grids, reasons
+    # 3. TRUNG TÍNH / NHIỄU
+    reasons = [f"⏸️ Chưa đạt chuẩn mở bot (ADX 1D: {round(adx,1)} | TSI: {round(tsi,2)} | MACD Hist: {round(hist,4)})"]
+    if (close > ema25 and hist <= 0) or (close < ema25 and hist >= 0):
+        reasons.append("🛡️ Đã chặn tín hiệu nhiễu do TSI và MACD Histogram chưa đồng thuận.")
+    min_px = _fmt_px(close - 2.5 * atr)
+    max_px = _fmt_px(close + 2.5 * atr)
+    return 50, "Trung tính (Neutral)", min_px, max_px, _calc_grids(close, min_px, max_px), reasons
