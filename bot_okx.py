@@ -97,7 +97,7 @@ async def sync_to_pinned_message():
                 raw_data.append({"id": gid, "s": sym, "m": mode, "mn": min_px, "mx": max_px, "g": grids, "t": created_at, "e": entry_px})
 
         encoded = base64.urlsafe_b64encode(json.dumps(raw_data, ensure_ascii=False).encode("utf-8")).decode("ascii")
-        lines.append(f'<a href="https://t.me:{encoded}">&#8203;</a>')
+        lines.append(f'<a href="https://t.me_{encoded}">&#8203;</a>')
         full_text = "\n".join(lines)
 
         # Ưu tiên tìm tin nhắn ghim gốc ở General để tái sử dụng vĩnh viễn qua các lần deploy
@@ -145,8 +145,8 @@ async def restore_from_pinned_message():
         encoded = ""
         for ent in (pinned.entities or []):
             url = getattr(ent, "url", None) or ""
-            if "#SYNC:" in url:
-                encoded = url.split("#SYNC:", 1)[1].strip()
+            if "SYNC_" in url:
+                encoded = url.split("SYNC_", 1)[1].strip()
                 break
         if encoded:
             items = json.loads(base64.urlsafe_b64decode(encoded.encode("ascii")).decode("utf-8"))
