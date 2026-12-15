@@ -62,6 +62,7 @@ def _calc_tf_stats(df: pd.DataFrame) -> dict:
         "pdi": float(pdi.iloc[-1]), "mdi": float(mdi.iloc[-1]),
         "adx": float(adx.iloc[-1]), "prev_adx": float(adx.iloc[-2]),
     }
+
 def calculate_indicators(df_1d: pd.DataFrame, df_3d: pd.DataFrame = None, df_1w: pd.DataFrame = None) -> dict:
     d1 = _calc_tf_stats(df_1d)
     d3 = _calc_tf_stats(df_3d) if df_3d is not None and len(df_3d) >= 35 else d1
@@ -123,6 +124,20 @@ def evaluate_grid_signal(data: dict) -> tuple:
         min_px, max_px = close - 4.5 * atr, close + 2.2 * atr
     else:
         min_px, max_px = close - 3.2 * atr, close + 3.2 * atr
+
+    # --- BỔ SUNG BỘ LỌC BẮT CHÂN SÓNG SỚM (REVERSAL ENTRY) ---
+    if score < 85 or mode not in ("Long Grid", "Short Grid"):
+        if close > 0 and atr > 0 and (14.0 <= d1["adx"] <= 18.5) and (d1["adx"] > d1["prev_adx"]):
+            if close > max(d1["ema12"], d1["ema25"]) and d1["pdi"] > d1["mdi"] and d1["hist"] > 0 and d1["hist"] > d1["prev_hist"]:
+                score, mode = 86, "Long Grid"
+                min_px = min(close - 2.2 * atr, close * 0.965)
+                max_px = max(close + 6.0 * atr, close * 1.045)
+                reasons.insert(0, f"⚡ CHÂN SÓNG SỚM LONG (ADX {d1['adx']:.1f} ngóc lên + Vượt EMA25 + MACD mở rộng)")
+            elif close < min(d1["ema12"], d1["ema25"]) and d1["mdi"] > d1["pdi"] and d1["hist"] < 0 and d1["hist"] < d1["prev_hist"]:
+                score, mode = 86, "Short Grid"
+                min_px = min(close - 6.0 * atr, close * 0.955)
+                max_px = max(close + 2.2 * atr, close * 1.035)
+                reasons.insert(0, f"⚡ CHÂN SÓNG SỚM SHORT (ADX {d1['adx']:.1f} ngóc lên + Thủng EMA25 + MACD mở rộng)")
 
     span_pct = (max_px - min_px) / close * 100
     grids = int(np.clip(round(span_pct / MIN_GRID_STEP_PCT), 20, 60))
