@@ -360,32 +360,69 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             c.execute("INSERT INTO active_grids (symbol, mode, min_px, max_px, grids, created_at, entry_px, status) VALUES (?,?,?,?,?,?,?,'RUNNING')",
                       (f"{short_sym}-USDT-SWAP", full_mode, float(min_px), float(max_px), int(grids), datetime.now().strftime("%Y-%m-%d %H:%M"), entry_px))
             gid = c.lastrowid; conn.commit()
-            await query.edit_message_text(text=query.message.text + f"\n\n📌 ĐÃ LƯU THEO DÕI (ID #{gid} | Giá vào: `{entry_px}`) — Đã ghim lưu trữ.")
+            
+            kb_close = InlineKeyboardMarkup([[InlineKeyboardButton(f"🛑 Đã đóng Bot #{gid} trên OKX", callback_data=f"C|{gid}")]])
+            await query.edit_message_text(
+                text=query.message.text + f"\n\n📌 ĐÃ LƯU THEO DÕI (ID #{gid} | Giá vào: `{entry_px}`) — Đã ghim trên Topic này.",
+                reply_markup=kb_close
+            )
+            # Ghim trực tiếp tin nhắn này lên đầu Topic Tín Hiệu
+            await tg_app.bot.pin_chat_message(chat_id=CHAT_ID, message_id=query.message.message_id, disable_notification=True)
             await sync_to_pinned_message()
+
         elif data_str.startswith("C|"):
             gid = int(data_str.split("|")[1])
             c.execute("UPDATE active_grids SET status = 'CLOSED' WHERE id = ?", (gid,)); conn.commit()
-            await query.edit_message_text(text=f"🛑 Đã đánh dấu ĐÓNG Bot lưới #{gid}. Đã cập nhật Tin nhắn Ghim.")
+            await query.edit_message_text(text=query.message.text + f"\n\n🛑 ĐÃ ĐÓNG BOT #{gid} — Đã gỡ ghim.")
+            # Gỡ ghim tin nhắn này khỏi Topic Tín Hiệu
+            try:
+                await tg_app.bot.unpin_chat_message(chat_id=CHAT_ID, message_id=query.message.message_id)
+            except Exception:
+                pass
             await sync_to_pinned_message()
-        elif data_str == "SCAN_NOW":
-            await query.edit_message_text(text="⚡ Đang quét Đa khung + TSI(25,13,13) toàn bộ danh sách (vui lòng chờ ~5 giây)...")
-            tid = getattr(query.message, "message_thread_id", None)
-            asyncio.create_task(scan_market_job(manual_chat_id=query.message.chat_id, manual_thread_id=None if tid == 1 else tid))
-    except Exception as e:
-        print(f"❌ Lỗi button_callback: {e}", flush=True)
-        await query.message.reply_text(f"❌ Lỗi xử lý nút bấm: `{e}`", parse_mode="Markdown")
-    finally:
-        conn.close()
 
+
+def estimate_grid_pnl(sym: str, mode: str, entry_px: float, cur_px: float, atr: float, created_at: str) -> str:
+    if not entry_px or entry_px <= 0:
+        return "Chưa có dữ liệu giá vào"
+    
+    # Xác định đòn bẩy theo nhóm ngành (2.0x Crypto, 2.5x Vàng/Cổ phiếu)
+    _, cap_info = get_sector_info(sym)
+    lev = 2.5 if "2.5x" in cap_info else 2.0
+    capital = 100.0  # Vốn test mặc định 100$
+
+    # 1. Tính % biến động giá theo chiều Long/Short
+    if mode == "Long Grid":
+        raw_pct = (cur_px - entry_px) / entry_px * 100
+    elif mode == "Short Grid":
+        raw_pct = (entry_px - cur_px) / entry_px * 100
+    else:
+        raw_pct = -abs(cur_px - entry_px) / entry_px * 50
+
+    # 2. Ước tính PnL vị thế (trung bình nắm giữ ~65% quy mô lưới) + Lãi khớp vòng lưới
+    try:
+        days_open = max(1, (datetime.now() - datetime.strptime(created_at, "%Y-%m-%d %H:%M")).days + 1)
+    except Exception:
+        days_open = 1
+    grid_profit_pct = round(days_open * (atr / entry_px * 100) * 0.25, 2)
+    
+    pos_pnl_pct = raw_pct * lev * 0.65
+    total_pnl_pct = round(pos_pnl_pct + grid_profit_pct, 2)
+    total_pnl_usd = round(capital * total_pnl_pct / 100, 2)
+
+    sign = "+" if total_pnl_usd >= 0 else ""
+    icon = "🟢" if total_pnl_usd >= 0 else "🔴"
+    return f"{icon} **{sign}{total_pnl_usd}$ ({sign}{total_pnl_pct}%)** *(Vị thế: {round(pos_pnl_pct,1)}% | Lưới: +{grid_profit_pct}%)*"
 
 async def daily_health_check():
     conn = sqlite3.connect(DB_FILE)
-    bots = conn.execute("SELECT id, symbol, mode, min_px, max_px, entry_px FROM active_grids WHERE status = 'RUNNING'").fetchall()
+    bots = conn.execute("SELECT id, symbol, mode, min_px, max_px, entry_px, created_at FROM active_grids WHERE status = 'RUNNING'").fetchall()
     conn.close()
-    for gid, sym, mode, min_px, max_px, entry_px in bots:
+    for gid, sym, mode, min_px, max_px, entry_px, created_at in bots:
         try:
             data = calculate_indicators(await asyncio.to_thread(fetch_okx_data, sym, TIMEFRAME))
             pos_pct = round((data["close"] - min_px) / (max_px - min_px) * 100, 1)
+            pnl_text = estimate_grid_pnl(sym, mode, entry_px, data["close"], data["atr"], created_at)
             warns, is_danger = [], False
 
             if entry_px and entry_px > 0:
@@ -408,11 +445,16 @@ async def daily_health_check():
             status = "🔴 NÊN ĐÓNG BOT NGAY" if is_danger else ("🟡 KHÓA LÃI / THEO DÕI" if warns else "🟢 TIẾP TỤC GIỮ BOT")
             detail = "\n".join([f"  {w}" for w in warns]) if warns else "  ✅ Cấu trúc EMA12/25, TSI & DMI khung 1D vẫn an toàn."
 
-            rep = (f"{header} (ID #{gid})\n• Cặp: `{sym}` | {mode} | **{status}**\n"
-                   f"• Giá: `{data['close']}` (Vị trí: {pos_pct}%) | EMA25: `{data['ema25']}` | TSI: `{data['tsi']}`/`{data['tsi_sig']}`\n\nĐánh giá:\n{detail}")
+            rep = (f"{header} (ID #{gid})\n"
+                   f"• Cặp: `{sym}` | {mode} | **{status}**\n"
+                   f"• Mở lúc: `{created_at}` | Giá vào: `{entry_px}` ➔ Hiện tại: `{data['close']}` ({pos_pct}%)\n"
+                   f"• Tạm tính (Vốn 100$): {pnl_text}\n"
+                   f"• Chỉ báo 1D: EMA25 `{data['ema25']}` | TSI `{data['tsi']}`/`{data['tsi_sig']}`\n\n"
+                   f"Đánh giá:\n{detail}")
             await send_to_topic(rep, topic_id=target_topic, reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🛑 Đã đóng bot này trên OKX", callback_data=f"C|{gid}")]]))
         except Exception as e:
-            print(f"Lỗi kiểm tra #{gid}: {e}")
+            print(f"Lỗi kiểm tra #{gid}: {e}", flush=True)
+
 
 async def main():
     keep_alive()
