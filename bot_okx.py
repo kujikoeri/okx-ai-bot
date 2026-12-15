@@ -88,7 +88,6 @@ async def sync_to_pinned_message():
         bots = conn.execute("SELECT id, symbol, mode, min_px, max_px, grids, created_at, entry_px FROM active_grids WHERE status = 'RUNNING'").fetchall()
         conn.close()
 
-        bot_info = await tg_app.bot.get_me()
         lines = ["📌 <b>BẢNG THEO DÕI BOT LƯỚI OKX (V3 + TSI)</b>\n"]
         raw_data = []
         if not bots:
@@ -97,48 +96,45 @@ async def sync_to_pinned_message():
             for gid, sym, mode, min_px, max_px, grids, created_at, entry_px in bots:
                 sec, _ = get_sector_info(sym)
                 short_sym = sym.replace("-USDT-SWAP", "")
-                deep_link = f"https://t.me{bot_info.username}?start=bot_{gid}"
                 entry_str = f" | Giá vào: <code>{entry_px}</code>" if entry_px else ""
                 lines.append(
-                    f'🔹 <a href="{deep_link}"><b>#{gid} • {short_sym}</b></a> ({sec})\n'
+                    f"🔹 <b>#{gid} • {short_sym}</b> ({sec})\n"
                     f"   └ {mode} | Biên: <code>{min_px}</code> ➔ <code>{max_px}</code> ({grids} lưới){entry_str}"
                 )
                 raw_data.append({"id": gid, "s": sym, "m": mode, "mn": min_px, "mx": max_px, "g": grids, "t": created_at, "e": entry_px})
 
         encoded = base64.urlsafe_b64encode(json.dumps(raw_data, ensure_ascii=False).encode("utf-8")).decode("ascii")
-        lines.append(f'<a href="https://okx.sync#{encoded}">&#8203;</a>')
+        lines.append(f"\n<code>SYNC:{encoded}</code>")
         full_text = "\n".join(lines)
 
         chat = await tg_app.bot.get_chat(CHAT_ID)
         pinned = chat.pinned_message
         if pinned and pinned.from_user and pinned.from_user.is_bot:
-            await tg_app.bot.edit_message_text(chat_id=CHAT_ID, message_id=pinned.message_id, text=full_text, parse_mode="HTML", disable_web_page_preview=True)
+            await tg_app.bot.edit_message_text(chat_id=CHAT_ID, message_id=pinned.message_id, text=full_text, parse_mode="HTML")
         else:
-            sent = await tg_app.bot.send_message(chat_id=CHAT_ID, text=full_text, parse_mode="HTML", disable_web_page_preview=True)
+            sent = await tg_app.bot.send_message(chat_id=CHAT_ID, text=full_text, parse_mode="HTML")
             await tg_app.bot.pin_chat_message(chat_id=CHAT_ID, message_id=sent.message_id, disable_notification=True)
     except Exception as e:
-        print(f"Lỗi đồng bộ tin nhắn ghim: {e}")
+        print(f"Lỗi đồng bộ tin nhắn ghim: {e}", flush=True)
 
 async def restore_from_pinned_message():
     try:
         chat = await tg_app.bot.get_chat(CHAT_ID)
         pinned = chat.pinned_message
-        if pinned and pinned.entities:
-            for ent in pinned.entities:
-                if ent.url and ent.url.startswith("https://okx.sync#"):
-                    _, encoded = ent.url.split("#", 1)
-                    items = json.loads(base64.urlsafe_b64decode(encoded.encode("ascii")).decode("utf-8"))
-                    if items:
-                        conn = sqlite3.connect(DB_FILE)
-                        conn.execute("DELETE FROM active_grids")
-                        for it in items:
-                            conn.execute("INSERT INTO active_grids (id, symbol, mode, min_px, max_px, grids, created_at, entry_px, status) VALUES (?,?,?,?,?,?,?,?,'RUNNING')",
-                                         (it["id"], it["s"], it["m"], it["mn"], it["mx"], it["g"], it["t"], it.get("e", 0.0)))
-                        conn.commit(); conn.close()
-                        print(f"✅ Đã khôi phục {len(items)} bot đang chạy từ Tin nhắn Ghim!")
-                    return
+        if pinned and pinned.text and "SYNC:" in pinned.text:
+            encoded = pinned.text.split("SYNC:", 1)[1].strip().splitlines()[0].strip()
+            items = json.loads(base64.urlsafe_b64decode(encoded.encode("ascii")).decode("utf-8"))
+            if items:
+                conn = sqlite3.connect(DB_FILE)
+                conn.execute("DELETE FROM active_grids")
+                for it in items:
+                    conn.execute("INSERT INTO active_grids (id, symbol, mode, min_px, max_px, grids, created_at, entry_px, status) VALUES (?,?,?,?,?,?,?,?,'RUNNING')",
+                                 (it["id"], it["s"], it["m"], it["mn"], it["mx"], it["g"], it["t"], it.get("e", 0.0)))
+                conn.commit(); conn.close()
+                print(f"✅ Đã khôi phục {len(items)} bot đang chạy từ Tin nhắn Ghim!", flush=True)
     except Exception as e:
-        print(f"Không có dữ liệu khôi phục từ tin nhắn ghim: {e}")
+        print(f"Lỗi khôi phục từ tin nhắn ghim: {e}", flush=True)
+
 
 class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
