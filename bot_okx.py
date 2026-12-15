@@ -100,6 +100,15 @@ async def sync_to_pinned_message():
         lines.append(f'<a href="https://t.me:{encoded}">&#8203;</a>')
         full_text = "\n".join(lines)
 
+        # Ưu tiên tìm tin nhắn ghim gốc ở General để tái sử dụng vĩnh viễn qua các lần deploy
+        if not summary_msg_id:
+            chat = await tg_app.bot.get_chat(CHAT_ID)
+            pinned = chat.pinned_message
+            if pinned and pinned.from_user and pinned.from_user.is_bot:
+                summary_msg_id = pinned.message_id
+                conn.execute("INSERT OR REPLACE INTO bot_meta (k, v) VALUES ('summary_msg_id', ?)", (str(summary_msg_id),))
+                conn.commit()
+
         edited = False
         if summary_msg_id:
             try:
@@ -110,8 +119,8 @@ async def sync_to_pinned_message():
                     edited = True
 
         if not edited:
-            tid = None if THREAD_SIGNAL in (None, 0, 1) else int(THREAD_SIGNAL)
-            sent = await tg_app.bot.send_message(chat_id=CHAT_ID, message_thread_id=tid, text=full_text, parse_mode="HTML", disable_web_page_preview=True)
+            # Gửi ở General (message_thread_id=None) để API get_chat().pinned_message luôn đọc lại được sau khi Render restart
+            sent = await tg_app.bot.send_message(chat_id=CHAT_ID, text=full_text, parse_mode="HTML", disable_web_page_preview=True)
             conn.execute("INSERT OR REPLACE INTO bot_meta (k, v) VALUES ('summary_msg_id', ?)", (str(sent.message_id),))
             conn.commit()
             try:
@@ -122,13 +131,17 @@ async def sync_to_pinned_message():
     except Exception as e:
         print(f"Lỗi đồng bộ tin nhắn ghim: {e}", flush=True)
 
-
 async def restore_from_pinned_message():
     try:
         chat = await tg_app.bot.get_chat(CHAT_ID)
         pinned = chat.pinned_message
         if not pinned:
             return
+        conn = sqlite3.connect(DB_FILE)
+        conn.execute("CREATE TABLE IF NOT EXISTS bot_meta (k TEXT PRIMARY KEY, v TEXT)")
+        if pinned.from_user and pinned.from_user.is_bot:
+            conn.execute("INSERT OR REPLACE INTO bot_meta (k, v) VALUES ('summary_msg_id', ?)", (str(pinned.message_id),))
+
         encoded = ""
         for ent in (pinned.entities or []):
             url = getattr(ent, "url", None) or ""
@@ -138,15 +151,15 @@ async def restore_from_pinned_message():
         if encoded:
             items = json.loads(base64.urlsafe_b64decode(encoded.encode("ascii")).decode("utf-8"))
             if items:
-                conn = sqlite3.connect(DB_FILE)
                 conn.execute("DELETE FROM active_grids")
                 for it in items:
                     conn.execute("INSERT INTO active_grids (id, symbol, mode, min_px, max_px, grids, created_at, entry_px, status) VALUES (?,?,?,?,?,?,?,?,'RUNNING')",
                                  (it["id"], it["s"], it["m"], it["mn"], it["mx"], it["g"], it["t"], it.get("e", 0.0)))
-                conn.commit(); conn.close()
                 print(f"✅ Đã khôi phục {len(items)} bot đang chạy từ Tin nhắn Ghim!", flush=True)
+        conn.commit(); conn.close()
     except Exception as e:
         print(f"Lỗi khôi phục từ tin nhắn ghim: {e}", flush=True)
+
 
 class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
