@@ -31,7 +31,7 @@ def fetch_okx_data(inst_id: str, bar: str = "1D", limit: int = 120) -> pd.DataFr
     raise ValueError(f"Không lấy được dữ liệu OKX cho {inst_id} ({bar})")
 
 def _calc_tf_stats(df: pd.DataFrame) -> dict:
-    c, h, l = df["close"], df["high"], df["low"]
+    o, c, h, l = df["open"], df["close"], df["high"], df["low"]
     ema12 = c.ewm(span=12, adjust=False).mean()
     ema25 = c.ewm(span=25, adjust=False).mean()
     dif = ema12 - c.ewm(span=26, adjust=False).mean()
@@ -57,7 +57,7 @@ def _calc_tf_stats(df: pd.DataFrame) -> dict:
     adx = dx.ewm(alpha=1/14, adjust=False).mean()
 
     return {
-        "close": float(c.iloc[-1]), "atr": float(atr14.iloc[-1]),
+        "open": float(o.iloc[-1]), "close": float(c.iloc[-1]), "atr": float(atr14.iloc[-1]),
         "ema12": float(ema12.iloc[-1]), "ema25": float(ema25.iloc[-1]),
         "dif": float(dif.iloc[-1]), "dea": float(dea.iloc[-1]),
         "hist": float(hist.iloc[-1]), "prev_hist": float(hist.iloc[-2]),
@@ -84,14 +84,19 @@ def calculate_indicators(df_1d: pd.DataFrame, df_3d: pd.DataFrame = None, df_1w:
 
 def evaluate_grid_signal(data: dict) -> tuple:
     d1, d3, w1 = data["d1"], data.get("d3"), data.get("w1")
-    close, atr = d1["close"], d1["atr"]
+    open_px, close, atr = d1.get("open", d1["close"]), d1["close"], d1["atr"]
     ema12, ema25 = d1["ema12"], d1["ema25"]
     adx, prev_adx, pdi, mdi = d1["adx"], d1["prev_adx"], d1["pdi"], d1["mdi"]
     tsi, tsi_sig = d1["tsi"], d1["tsi_sig"]
     hist, prev_hist = d1["hist"], d1["prev_hist"]
 
+    # Khiên chống nến "cột điện" & chống đuổi xa EMA12
+    body_size = abs(close - open_px)
+    dist_ema12 = abs(close - ema12)
+    is_shock_candle = (body_size > 2.2 * atr) or (dist_ema12 > 2.5 * atr)
+
     # 1. BẮT CHÂN SÓNG SỚM (86đ - Biên 6.0x ATR, Song kiếm TSI + MACD)
-    if 14.0 <= adx <= 18.5 and adx > prev_adx:
+    if not is_shock_candle and 14.0 <= adx <= 18.5 and adx > prev_adx:
         if close > max(ema12, ema25) and pdi > mdi and tsi > tsi_sig and hist > 0 and hist > prev_hist:
             min_px = _fmt_px(min(close - 2.2 * atr, close * 0.965))
             max_px = _fmt_px(max(close + 6.0 * atr, close * 1.045))
@@ -112,7 +117,7 @@ def evaluate_grid_signal(data: dict) -> tuple:
     is_bull_1d = close > ema12 and ema12 > ema25 and pdi > mdi and tsi > tsi_sig and tsi > 0 and hist > 0
     is_bear_1d = close < ema12 and ema12 < ema25 and mdi > pdi and tsi < tsi_sig and tsi < 0 and hist < 0
 
-    if adx > 25 and is_bull_1d:
+    if not is_shock_candle and adx > 25 and is_bull_1d:
         score = 85
         reasons = [
             f"📈 1D Tăng chuẩn: Giá ({_fmt_px(close)}) > EMA12 ({_fmt_px(ema12)}) > EMA25 ({_fmt_px(ema25)}) | ADX: {round(adx,1)}",
@@ -128,7 +133,7 @@ def evaluate_grid_signal(data: dict) -> tuple:
         max_px = _fmt_px(max(close + 4.5 * atr, close * 1.04))
         return score, "Long Grid", min_px, max_px, _calc_grids(close, min_px, max_px), reasons
 
-    if adx > 25 and is_bear_1d:
+    if not is_shock_candle and adx > 25 and is_bear_1d:
         score = 85
         reasons = [
             f"📉 1D Giảm chuẩn: Giá ({_fmt_px(close)}) < EMA12 ({_fmt_px(ema12)}) < EMA25 ({_fmt_px(ema25)}) | ADX: {round(adx,1)}",
@@ -144,9 +149,11 @@ def evaluate_grid_signal(data: dict) -> tuple:
         max_px = _fmt_px(max(close + 2.0 * atr, close * 1.03))
         return score, "Short Grid", min_px, max_px, _calc_grids(close, min_px, max_px), reasons
 
-    # 3. TRUNG TÍNH / NHIỄU
+    # 3. TRUNG TÍNH / BỊ CHẶN DO NẾN CỘT ĐIỆN
     reasons = [f"⏸️ Chưa đạt chuẩn mở bot (ADX 1D: {round(adx,1)} | TSI: {round(tsi,2)} | MACD Hist: {round(hist,4)})"]
-    if (close > ema25 and hist <= 0) or (close < ema25 and hist >= 0):
+    if is_shock_candle:
+        reasons.append(f"🛡️ Đã chặn nến cột điện / đuổi giá: Thân nến `{round(body_size/atr, 2)}x ATR` | Cách EMA12 `{round(dist_ema12/atr, 2)}x ATR`.")
+    elif (close > ema25 and hist <= 0) or (close < ema25 and hist >= 0):
         reasons.append("🛡️ Đã chặn tín hiệu nhiễu do TSI và MACD Histogram chưa đồng thuận.")
     min_px = _fmt_px(close - 2.5 * atr)
     max_px = _fmt_px(close + 2.5 * atr)
