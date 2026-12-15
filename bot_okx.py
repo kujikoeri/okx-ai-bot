@@ -435,16 +435,30 @@ async def daily_health_check():
     conn.close()
     for gid, sym, mode, min_px, max_px, entry_px, created_at in bots:
         try:
-            data = calculate_indicators(await asyncio.to_thread(fetch_okx_data, sym, TIMEFRAME))
+            raw_1d = await asyncio.to_thread(fetch_okx_data, sym, TIMEFRAME)
+            data = calculate_indicators(raw_1d)
+            last_candle = raw_1d.iloc[-1]
+            day_high = float(last_candle["high"])
+            day_low = float(last_candle["low"])
+
             pos_pct = round((data["close"] - min_px) / (max_px - min_px) * 100, 1)
             pnl_text = estimate_grid_pnl(sym, mode, entry_px, data["close"], data["atr"], created_at)
             warns, is_danger, is_tp = [], False, False
 
             if entry_px and entry_px > 0:
-                if mode == "Long Grid" and data["close"] >= entry_px + 2.0 * data["atr"]:
-                    warns.append(f"🛡️ DỜI SL VỀ HÒA VỐN: Giá đã lãi vượt +2.0xATR so với giá vào (`{entry_px}`)!")
-                elif mode == "Short Grid" and data["close"] <= entry_px - 2.0 * data["atr"]:
-                    warns.append(f"🛡️ DỜI SL VỀ HÒA VỐN: Giá đã lãi vượt +2.0xATR so với giá vào (`{entry_px}`)!")
+                sl_long = _fmt_px(entry_px - 2.0 * data["atr"])
+                sl_short = _fmt_px(entry_px + 2.0 * data["atr"])
+
+                if mode == "Long Grid" and (day_low <= sl_long or data["close"] <= sl_long):
+                    warns.append(f"💥 CHẠM SL CỨNG (`{sl_long}`): Đáy nến trong ngày (`{_fmt_px(day_low)}`) đã quét thủng ngưỡng cắt lỗ 2.0xATR!"); is_danger = True
+                elif mode == "Short Grid" and (day_high >= sl_short or data["close"] >= sl_short):
+                    warns.append(f"💥 CHẠM SL CỨNG (`{sl_short}`): Đỉnh nến trong ngày (`{_fmt_px(day_high)}`) đã quét vượt ngưỡng cắt lỗ 2.0xATR!"); is_danger = True
+
+                if not is_danger:
+                    if mode == "Long Grid" and data["close"] >= entry_px + 2.0 * data["atr"]:
+                        warns.append(f"🛡️ DỜI SL VỀ HÒA VỐN: Giá đã lãi vượt +2.0xATR so với giá vào (`{entry_px}`)!")
+                    elif mode == "Short Grid" and data["close"] <= entry_px - 2.0 * data["atr"]:
+                        warns.append(f"🛡️ DỜI SL VỀ HÒA VỐN: Giá đã lãi vượt +2.0xATR so với giá vào (`{entry_px}`)!")
 
             if mode == "Long Grid" and data["close"] >= max_px:
                 warns.append(f"🎯 CHẠM ĐỈNH BIÊN LƯỚI (`{max_px}`): Cân nhắc chốt lời toàn bộ hoặc bật Trailing Up!"); is_tp = True
