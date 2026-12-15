@@ -60,11 +60,17 @@ def get_sector_info(symbol: str) -> tuple:
     return SECTOR_MAP.get(base, ("🌐 Tài sản khác", "100$ | Đòn bẩy 2.0x"))
 
 def get_tp_sl_text(mode: str, close: float, atr: float, min_px: float, max_px: float) -> str:
+    dec = 2 if close >= 100 else (3 if close >= 10 else 4)
     if mode == "Long Grid":
-        return f"TP Trên `{_fmt_px(max_px)}` (hoặc Trailing Up) | SL Cứng `{_fmt_px(close - 2.0 * atr)}`"
+        tp_val = round(max_px, dec)
+        sl_val = round(close - 2.0 * atr, dec)
+        return f"TP (Chốt lời): `{tp_val}` | SL (Dừng lỗ): `{sl_val}`"
     elif mode == "Short Grid":
-        return f"TP Dưới `{_fmt_px(min_px)}` | SL Cứng `{_fmt_px(close + 2.0 * atr)}`"
-    return f"TP lời biên độ | SL Dưới `{_fmt_px(min_px * 0.985)}` / Trên `{_fmt_px(max_px * 1.015)}`"
+        tp_val = round(min_px, dec)
+        sl_val = round(close + 2.0 * atr, dec)
+        return f"TP (Chốt lời): `{tp_val}` | SL (Dừng lỗ): `{sl_val}`"
+    return f"TP lời biên độ | SL Dưới `{round(min_px * 0.985, dec)}` / Trên `{round(max_px * 1.015, dec)}`"
+
 
 tg_app = Application.builder().token(TELEGRAM_TOKEN).build()
 scheduler = AsyncIOScheduler(timezone="Asia/Ho_Chi_Minh")
