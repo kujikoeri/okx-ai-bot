@@ -374,12 +374,21 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             gid = int(data_str.split("|")[1])
             c.execute("UPDATE active_grids SET status = 'CLOSED' WHERE id = ?", (gid,)); conn.commit()
             await query.edit_message_text(text=query.message.text + f"\n\n🛑 ĐÃ ĐÓNG BOT #{gid} — Đã gỡ ghim.")
-            # Gỡ ghim tin nhắn này khỏi Topic Tín Hiệu
             try:
                 await tg_app.bot.unpin_chat_message(chat_id=CHAT_ID, message_id=query.message.message_id)
             except Exception:
                 pass
             await sync_to_pinned_message()
+
+        elif data_str == "SCAN_NOW":
+            await query.edit_message_text(text="⚡ Đang quét Đa khung + TSI(25,13,13) toàn bộ danh sách (vui lòng chờ ~5 giây)...")
+            tid = getattr(query.message, "message_thread_id", None)
+            asyncio.create_task(scan_market_job(manual_chat_id=query.message.chat_id, manual_thread_id=None if tid == 1 else tid))
+    except Exception as e:
+        print(f"❌ Lỗi button_callback: {e}", flush=True)
+        await query.message.reply_text(f"❌ Lỗi xử lý nút bấm: `{e}`", parse_mode="Markdown")
+    finally:
+        conn.close()
 
 
 def estimate_grid_pnl(sym: str, mode: str, entry_px: float, cur_px: float, atr: float, created_at: str) -> str:
