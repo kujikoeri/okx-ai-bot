@@ -313,14 +313,19 @@ def get_running_symbols() -> set:
         return set()
     
 def get_live_price(inst_id: str, fallback_px: float = 0.0) -> float:
+    import urllib.request
     try:
-        res = requests.get(f"https://okx.com/api/v5/market/ticker?instId={inst_id}", timeout=5).json()
+        url = f"https://okx.com/api/v5/market/ticker?instId={inst_id}"
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            res = json.loads(resp.read().decode("utf-8"))
         data = res.get("data") or []
         if data and data[0].get("last"):
             return float(data[0]["last"])
-    except Exception:
-        pass
+    except Exception as e:
+        print(f"Lỗi get_live_price {inst_id}: {e}", flush=True)
     return fallback_px
+
 
 async def analyze_one_symbol(sym: str, sem: asyncio.Semaphore):
     async with sem:
