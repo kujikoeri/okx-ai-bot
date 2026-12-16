@@ -15,20 +15,26 @@ OKX_DEMO_MODE = os.getenv("OKX_DEMO_MODE", "1")  # "1" = Demo Trading, "0" = Tà
 BASE_URL = "https://okx.com"
 
 def _sign_request(method: str, request_path: str, body_str: str = "") -> dict:
-    ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+    api_key = os.getenv("OKX_API_KEY", "").strip()
+    secret_key = os.getenv("OKX_SECRET_KEY", "").strip()
+    passphrase = os.getenv("OKX_PASSPHRASE", "").strip()
+    demo_mode = os.getenv("OKX_DEMO_MODE", "1").strip()
+
+    ts = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
     msg = f"{ts}{method.upper()}{request_path}{body_str}"
-    mac = hmac.new(OKX_SECRET_KEY.encode("utf-8"), msg.encode("utf-8"), hashlib.sha256)
+    mac = hmac.new(secret_key.encode("utf-8"), msg.encode("utf-8"), hashlib.sha256)
     sign = base64.b64encode(mac.digest()).decode("utf-8")
     headers = {
-        "OK-ACCESS-KEY": OKX_API_KEY,
+        "OK-ACCESS-KEY": api_key,
         "OK-ACCESS-SIGN": sign,
         "OK-ACCESS-TIMESTAMP": ts,
-        "OK-ACCESS-PASSPHRASE": OKX_PASSPHRASE,
+        "OK-ACCESS-PASSPHRASE": passphrase,
         "Content-Type": "application/json",
     }
-    if OKX_DEMO_MODE == "1":
+    if demo_mode == "1":
         headers["x-simulated-trading"] = "1"
     return headers
+
 
 def _extract_okx_error(res: dict) -> str:
     code = res.get("code", "")
