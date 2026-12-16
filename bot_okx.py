@@ -55,6 +55,16 @@ SECTOR_MAP = {
 def _fmt_px(x: float) -> float:
     return round(float(x), 8)
 
+def get_live_price(symbol: str, fallback_px: float) -> float:
+    try:
+        import requests
+        url = "https://okx.com/api/v5/market/ticker"
+        r = requests.get(url, params={"instId": symbol}, timeout=5).json()
+        return float(r["data"][0]["last"])
+    except Exception:
+        return fallback_px
+
+
 def get_sector_info(symbol: str) -> tuple:
     base = symbol.replace("-USDT-SWAP", "").upper()
     return SECTOR_MAP.get(base, ("🌐 Tài sản khác", "100$ | Đòn bẩy 2.0x"))
@@ -467,12 +477,13 @@ async def daily_health_check():
         try:
             raw_1d = await asyncio.to_thread(fetch_okx_data, sym, TIMEFRAME)
             data = calculate_indicators(raw_1d)
+            live_px = await asyncio.to_thread(get_live_price, sym, data["close"])
             last_candle = raw_1d.iloc[-1]
             day_high = float(last_candle["high"])
             day_low = float(last_candle["low"])
 
-            pos_pct = round((data["close"] - min_px) / (max_px - min_px) * 100, 1)
-            pnl_text = estimate_grid_pnl(sym, mode, entry_px, data["close"], data["atr"], created_at)
+            pos_pct = round((live_px - min_px) / (max_px - min_px) * 100, 1)
+            pnl_text = estimate_grid_pnl(sym, mode, entry_px, live_px, data["atr"], created_at)
             warns, is_danger, is_tp = [], False, False
 
             if entry_px and entry_px > 0:
@@ -512,7 +523,7 @@ async def daily_health_check():
 
             rep = (f"{header} (ID #{gid})\n"
                    f"• Cặp: `{sym}` | {mode} | **{status}**\n"
-                   f"• Mở lúc: `{created_at}` | Giá vào: `{entry_px}` ➔ Hiện tại: `{data['close']}` ({pos_pct}%)\n"
+                   f"• Mở lúc: `{created_at}` | Giá vào: `{entry_px}` ➔ Hiện tại: `{live_px}` ({pos_pct}%)\n"
                    f"• Tạm tính (Vốn 100$): {pnl_text}\n"
                    f"• Chỉ báo 1D: EMA25 `{data['ema25']}` | TSI `{data['tsi']}`/`{data['tsi_sig']}`\n\n"
                    f"Đánh giá:\n{detail}")
