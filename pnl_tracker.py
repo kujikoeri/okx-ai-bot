@@ -10,6 +10,7 @@ VN_TZ = timezone(timedelta(hours=7))
 DB_FILE = "grid_bot.db"
 GROUP_CHAT_ID = -1005707735939
 PNL_TOPIC_ID = 565  # Topic: THỐNG KÊ TUẦN-THÁNG-NĂM
+START_TRACK_DATE = "2026-12-16 00:00:00"  # Chỉ tính các bot mở mới từ 16/12/2026 trở đi
 
 def init_pnl_table():
     conn = sqlite3.connect(DB_FILE)
@@ -22,11 +23,12 @@ def init_pnl_table():
             closed_at TEXT
         )
     """)
+    conn.execute("DELETE FROM trade_history WHERE closed_at < ?", (START_TRACK_DATE,))
     conn.commit()
     conn.close()
 
 def sync_closed_bots_from_okx():
-    """Tự động kéo lịch sử Bot Lưới đã dừng từ OKX thật để không bao giờ mất dữ liệu khi Render restart"""
+    """Chỉ kéo lịch sử Bot Lưới mở từ 16/12/2026 trở đi để bắt đầu từ 0.00$"""
     init_pnl_table()
     api_key = os.getenv("OKX_API_KEY", "").strip()
     if not api_key or os.getenv("OKX_DEMO_MODE", "0").strip() == "1":
@@ -45,9 +47,15 @@ def sync_closed_bots_from_okx():
         inst_id = it.get("instId", "")
         if not algo_id or not inst_id:
             continue
+
+        c_time_ms = int(it.get("cTime") or 0)
+        created_dt = datetime.fromtimestamp(c_time_ms / 1000.0, tz=VN_TZ).strftime("%Y-%m-%d %H:%M:%S")
+        if created_dt < START_TRACK_DATE:
+            continue  # Bỏ qua toàn bộ bot cũ trước ngày 16/12/2026
+
         direction = it.get("direction", "neutral").upper()
         total_pnl = round(float(it.get("totalPnl") or 0.0), 2)
-        u_time_ms = int(it.get("uTime") or it.get("cTime") or 0)
+        u_time_ms = int(it.get("uTime") or c_time_ms)
         closed_dt = datetime.fromtimestamp(u_time_ms / 1000.0, tz=VN_TZ).strftime("%Y-%m-%d %H:%M:%S")
 
         conn.execute(
@@ -57,69 +65,81 @@ def sync_closed_bots_from_okx():
     conn.commit()
     conn.close()
 
-def record_closed_trade(algo_id: str, symbol: str, side: str, pnl_usd: float):
-    init_pnl_table()
-    now_str = datetime.now(VN_TZ).strftime("%Y-%m-%d %H:%M:%S")
-    conn = sqlite3.connect(DB_FILE)
-    conn.execute(
-        "INSERT OR REPLACE INTO trade_history (algo_id, symbol, side, pnl, closed_at) VALUES (?, ?, ?, ?, ?)",
-        (str(algo_id), symbol, side.upper(), round(float(pnl_usd), 2), now_str)
-    )
-    conn.commit()
-    conn.close()
-
-def build_pnl_report() -> str:
+def build_pnl_report(period: str = "all") -> str:
+    """period: 'w' (Tuần), 'm' (Tháng), 'y' (Năm), 'all' (Tất cả)"""
     sync_closed_bots_from_okx()
     now = datetime.now(VN_TZ)
     week_start = (now - timedelta(days=now.weekday())).strftime("%Y-%m-%d")
     month_start = now.strftime("%Y-%m-01")
     year_start = now.strftime("%Y-01-01")
 
+    p = period.lower().strip()
+    title_map = {
+        "w": f"📅 **THỐNG KÊ LÃI/LỖ TUẦN NÀY (Từ {week_start[5:]})**",
+        "m": f"🗓️ **THỐNG KÊ LÃI/LỖ THÁNG {now.strftime('%m/%Y')}**",
+        "y": f"🏆 **THỐNG KÊ LÃI/LỖ NĂM {now.strftime('%Y')}**",
+        "all": f"📊 **TỔNG HỢP LÃI/LỖ TUẦN - THÁNG - NĂM ({now.strftime('%d/%m/%Y')})**"
+    }
+    header = title_map.get(p, title_map["all"])
+
     conn = sqlite3.connect(DB_FILE)
     rows = conn.execute("SELECT symbol, pnl, closed_at FROM trade_history").fetchall()
     conn.close()
 
     if not rows:
-        return "📭 **Chưa có Bot Lưới nào đóng trên OKX để thống kê Lãi/Lỗ.**"
+        return f"{header}\n\n📭 **Chưa có bot mới nào đóng kể từ 16/12/2026 (Tổng: `0.00$`).**"
 
     stats = {}
     for sym, pnl, closed_at in rows:
         d_str = closed_at[:10]
         clean_sym = sym.replace("-USDT-SWAP", "")
-        s = stats.setdefault(clean_sym, {"w": 0.0, "m": 0.0, "y": 0.0, "cnt": 0})
+        s = stats.setdefault(clean_sym, {"w": 0.0, "m": 0.0, "y": 0.0, "cnt_w": 0, "cnt_m": 0, "cnt_y": 0})
         if d_str >= year_start:
-            s["y"] += pnl
-            s["cnt"] += 1
+            s["y"] += pnl; s["cnt_y"] += 1
         if d_str >= month_start:
-            s["m"] += pnl
+            s["m"] += pnl; s["cnt_m"] += 1
         if d_str >= week_start:
-            s["w"] += pnl
+            s["w"] += pnl; s["cnt_w"] += 1
 
-    lines = [f"📊 **THỐNG KÊ LÃI/LỖ THỰC TẾ THEO MÃ ({now.strftime('%d/%m/%Y')})**\n"]
+    lines = [header + "\n"]
     tot_w = tot_m = tot_y = 0.0
-    for sym, s in sorted(stats.items(), key=lambda x: x[1]["y"], reverse=True):
+    sort_key = p if p in ("w", "m", "y") else "y"
+
+    for sym, s in sorted(stats.items(), key=lambda x: x[1][sort_key], reverse=True):
+        if p in ("w", "m", "y") and s[f"cnt_{p}"] == 0:
+            continue
         tot_w += s["w"]; tot_m += s["m"]; tot_y += s["y"]
-        icon = "🟢" if s["y"] >= 0 else "🔴"
-        lines.append(
-            f"{icon} **{sym}** ({s['cnt']} bot): "
-            f"Tuần `{s['w']:+.2f}$` | Tháng `{s['m']:+.2f}$` | Năm **`{s['y']:+.2f}$`**"
-        )
+        val = s[sort_key]
+        icon = "🟢" if val >= 0 else "🔴"
+
+        if p == "w":
+            lines.append(f"{icon} **{sym}** ({s['cnt_w']} bot): **`{s['w']:+.2f}$`**")
+        elif p == "m":
+            lines.append(f"{icon} **{sym}** ({s['cnt_m']} bot): **`{s['m']:+.2f}$`**")
+        elif p == "y":
+            lines.append(f"{icon} **{sym}** ({s['cnt_y']} bot): **`{s['y']:+.2f}$`**")
+        else:
+            lines.append(f"{icon} **{sym}** ({s['cnt_y']} bot): T `{s['w']:+.2f}$` | M `{s['m']:+.2f}$` | Y **`{s['y']:+.2f}$`**")
+
+    if len(lines) == 1:
+        return f"{header}\n\n📭 **Chưa có lệnh đóng nào trong kỳ này (Tổng: `0.00$`).**"
 
     lines.append("\n" + "—" * 24)
-    lines.append(f"💰 **TỔNG CỘNG:** Tuần `{tot_w:+.2f}$` | Tháng `{tot_m:+.2f}$` | Năm **`{tot_y:+.2f}$`**")
+    if p == "w":
+        lines.append(f"💰 **TỔNG TUẦN:** **`{tot_w:+.2f}$`**")
+    elif p == "m":
+        lines.append(f"💰 **TỔNG THÁNG:** **`{tot_m:+.2f}$`**")
+    elif p == "y":
+        lines.append(f"💰 **TỔNG NĂM:** **`{tot_y:+.2f}$`**")
+    else:
+        lines.append(f"💰 **TỔNG CỘNG:** T `{tot_w:+.2f}$` | M `{tot_m:+.2f}$` | Y **`{tot_y:+.2f}$`**")
     return "\n".join(lines)
 
-async def send_scheduled_pnl_report(context: ContextTypes.DEFAULT_TYPE = None):
-    """Tự động gửi báo cáo vào Topic 565 (hoặc gọi từ APScheduler)"""
-    report = build_pnl_report()
-    if context and getattr(context, "bot", None):
-        await context.bot.send_message(
-            chat_id=GROUP_CHAT_ID, message_thread_id=PNL_TOPIC_ID, text=report, parse_mode="Markdown"
-        )
-    return report
-
 async def pnl_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    report = build_pnl_report()
+    arg = context.args[0].lower() if context.args else "all"
+    if arg not in ("w", "m", "y", "all"):
+        arg = "all"
+    report = build_pnl_report(arg)
     await context.bot.send_message(
         chat_id=GROUP_CHAT_ID,
         message_thread_id=PNL_TOPIC_ID,
