@@ -34,6 +34,12 @@ TRAILING_ASSETS = {
     "BTC", "SOL", "XRP", "DOGE", "XLM", "AVAX", "UNI", "AAVE",
     "ATOM", "PEPE", "SEI", "XAU", "XAG", "COIN", "META"
 }
+ADMIN_IDS = {575685140}  # <-- Thay bằng User ID Telegram cá nhân của bạn
+
+def is_authorized(update: Update) -> bool:
+    user = update.effective_user
+    return bool(user and user.id in ADMIN_IDS)
+
 MAX_ACTIVE_BOTS = 6  # Giới hạn tối đa 6 bot chạy đồng thời trên OKX (6 x 150$ = 900$)
 
 SECTOR_MAP = {
@@ -71,7 +77,6 @@ SECTOR_MAP = {
     "AMD": ("💻 Cổ phiếu Bán dẫn", "150$ | Đòn bẩy 2.5x | 🛡️ Chốt biên"),
     "NVDA": ("🤖 Cổ phiếu AI/Chip", "150$ | Đòn bẩy 2.5x | 🛡️ Chốt biên"),
 }
-
 
 def _fmt_px(x: float) -> float:
     return round(float(x), 8)
@@ -215,14 +220,21 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await help_command(update, context)
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    txt = ("📖 **TRỢ LÝ BOT LƯỚI ĐA KHUNG**\n\n"
-           "• `/status` — Xem bot đang chạy & Quét Top 5 Đa khung.\n"
-           "• `/grid <MÃ>` — Phân tích `1W - 3D - 1D` cho 1 mã (VD: `/grid BTC`).\n"
-           "• `/backtest <MÃ>` — Chạy kiểm chứng lịch sử 2021–2026 trên OKX (VD: `/backtest XAU`).\n"
-           "• `/add <MÃ1> <MÃ2>...` — Thêm nhiều mã (VD: `/add NVDA XAU`).\n"
-           "• `/remove <MÃ1> <MÃ2>...` — Xóa bớt mã (VD: `/remove TSLA META`).\n"
-           "• `/list` — Xem toàn bộ danh sách mã đang tự động quét.")
+    if not is_authorized(update): return
+    txt = (
+        "📖 **TRỢ LÝ BOT LƯỚI ĐA KHUNG**\n\n"
+        "• `/status` — Xem bot đang chạy & Quét Top 5 Đa khung.\n"
+        "• `/report` — Kiểm tra sức khỏe & lãi/lỗ tạm tính các bot đang chạy.\n"
+        "• `/grid <MÃ>` — Phân tích `1W - 3D - 1D` & mở bot 1 chạm (VD: `/grid BTC`).\n"
+        "• `/backtest <MÃ>` — Chạy kiểm chứng lịch sử 2021–2026 trên OKX (VD: `/backtest XAU`).\n"
+        "• `/pnl` — Thống kê lãi/lỗ tổng hợp theo từng tài sản.\n"
+        "• `/pnl w` | `/pnl m` | `/pnl y` — Thống kê PnL theo Tuần / Tháng / Năm.\n"
+        "• `/add <MÃ1> <MÃ2>...` — Thêm nhiều mã (VD: `/add NVDA XAU`).\n"
+        "• `/remove <MÃ1> <MÃ2>...` — Xóa bớt mã (VD: `/remove TSLA META`).\n"
+        "• `/list` — Xem toàn bộ danh sách mã đang tự động quét."
+    )
     await update.message.reply_text(txt, parse_mode="Markdown")
+
 
 async def id_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     cid = update.effective_chat.id
@@ -307,6 +319,7 @@ async def add_symbol_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
     await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
 
 async def remove_symbol_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_authorized(update): return
     if not context.args:
         return await update.message.reply_text("⚠️ Cú pháp: `/remove TSLA META`", parse_mode="Markdown")
     removed, not_found = remove_favorites(context.args)
@@ -318,6 +331,7 @@ async def remove_symbol_command(update: Update, context: ContextTypes.DEFAULT_TY
     await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
 
 async def list_symbols_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_authorized(update): return
     symbols = get_okx_favorites()
     lines = [f"• `{s}` — {get_sector_info(s)[0]}" for s in symbols]
     await update.message.reply_text(f"📋 **DANH SÁCH {len(symbols)} MÃ ĐANG QUÉT:**\n\n" + "\n".join(lines), parse_mode="Markdown")
@@ -409,6 +423,8 @@ async def scan_market_job(manual_chat_id=None, manual_thread_id=None):
             await tg_app.bot.send_message(chat_id=manual_chat_id, message_thread_id=manual_thread_id, text=f"❌ Lỗi khi quét thị trường: `{e}`", parse_mode="Markdown")
 
 async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_authorized(update):
+        return await update.callback_query.answer("⛔ Bạn không có quyền điều khiển bot này!", show_alert=True)
     query = update.callback_query
     await query.answer()
     data_str = query.data or ""
@@ -647,15 +663,14 @@ async def daily_health_check(summary_chat_id=None, summary_thread_id=None, silen
             header = "‼️ **CẢNH BÁO RỦI RO / ĐÓNG BOT KHẨN**" if is_danger else "📊 **BÁO CÁO QUẢN LÝ BOT LƯỚI**"
             status = "🔴 NÊN ĐÓNG BOT NGAY" if is_danger else ("🟡 KHÓA LÃI / THEO DÕI" if warns else "🟢 TIẾP TỤC GIỮ BOT")
             detail = "\n".join([f"  {w}" for w in warns]) if warns else "  ✅ Cấu trúc EMA12/25, TSI & DMI khung 1D vẫn an toàn."
-
             rep = (f"{header} (ID #{gid})\n"
                    f"• Cặp: `{sym}` | {mode} | **{status}**\n"
                    f"• Mở lúc: `{created_at}` | Giá vào: `{entry_px}` ➔ Hiện tại: `{live_px}` ({pos_pct}%)\n"
                    f"• Tạm tính (Vốn 150$): {pnl_text}\n"
                    f"• Chỉ báo 1D: EMA25 `{data['ema25']}` | TSI `{data['tsi']}`/`{data['tsi_sig']}`\n\n"
                    f"Đánh giá:\n{detail}")
-            await send_to_topic(rep, topic_id=target_topic, reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🛑 Đã đóng bot này trên OKX", callback_data=f"C|{gid}")]]))
-            if not silent_ok or warns:
+            has_alert = any(k in rep for k in ("ĐÃ ĐÓNG", "CẢNH BÁO", "CHẠM", "GÃY", "LỖI", "🛑", "⚠️"))
+            if not silent_ok or has_alert:
                 await send_to_topic(rep, topic_id=target_topic, reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(f"🛑 Đóng Bot #{gid} trên OKX", callback_data=f"C|{gid}")]]))
 
             short_sym = sym.replace("-USDT-SWAP", "")
@@ -718,7 +733,7 @@ async def main():
     scheduler.add_job(daily_health_check, 'cron', hour=7, minute=5)
     scheduler.add_job(daily_health_check, 'cron', minute='1,16,31,46', kwargs={"silent_ok": True})
     scheduler.add_job(
-    lambda: asyncio.create_task(tg_app.bot.send_message(chat_id=GROUP_CHAT_ID, message_thread_id=PNL_TOPIC_ID, text=build_pnl_report(), parse_mode="Markdown")),
+    lambda: asyncio.create_task(tg_app.bot.send_message(chat_id=-1005707735939, message_thread_id=PNL_TOPIC_ID, text=build_pnl_report(), parse_mode="Markdown")),
     'cron', day_of_week='sun', hour=21, minute=0
 )
     scheduler.start()

@@ -136,6 +136,11 @@ def build_pnl_report(period: str = "all") -> str:
     return "\n".join(lines)
 
 async def pnl_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    from bot_okx import ADMIN_IDS
+    user = update.effective_user
+    if not user or user.id not in ADMIN_IDS:
+        return
+
     arg = context.args[0].lower() if context.args else "all"
     if arg not in ("w", "m", "y", "all"):
         arg = "all"
