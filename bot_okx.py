@@ -31,13 +31,13 @@ VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 # Danh sách 12 mã tự động BẬT Trailing Dời biên (moveUp / moveDown) dựa trên Backtest 6 năm
 # Các mã còn lại sẽ tự động CHỐT CỨNG tại biên trên/dưới
 TRAILING_ASSETS = {
-    "BTC", "SOL", "XRP", "DOGE", "XLM", "AVAX",
-    "UNI", "AAVE", "XAU", "XAG", "COIN", "META"
+    "BTC", "SOL", "XRP", "DOGE", "XLM", "AVAX", "UNI", "AAVE",
+    "ATOM", "PEPE", "SEI", "XAU", "XAG", "COIN", "META"
 }
 MAX_ACTIVE_BOTS = 6  # Giới hạn tối đa 6 bot chạy đồng thời trên OKX (6 x 150$ = 900$)
 
 SECTOR_MAP = {
-    # 1. Nhóm Crypto & DeFi Bật Trailing Dời biên (8 mã)
+    # 1. Nhóm Crypto & DeFi Bật Trailing Dời biên (11 mã)
     "BTC": ("₿ Crypto Chủ lực", "150$ | Đòn bẩy 4.0x | 🚀 Trailing"),
     "SOL": ("⚡ Crypto Biên độ cao", "150$ | Đòn bẩy 3.0x | 🚀 Trailing"),
     "XRP": ("🌊 Crypto Thanh khoản lớn", "150$ | Đòn bẩy 3.0x | 🚀 Trailing"),
@@ -46,8 +46,11 @@ SECTOR_MAP = {
     "AVAX": ("🔺 Crypto Layer-1", "150$ | Đòn bẩy 2.0x | 🚀 Trailing"),
     "UNI": ("🦄 DeFi Đầu ngành", "150$ | Đòn bẩy 2.0x | 🚀 Trailing"),
     "AAVE": ("👻 DeFi Lending", "150$ | Đòn bẩy 2.0x | 🚀 Trailing"),
+    "ATOM": ("⚛️ Crypto Hệ sinh thái", "150$ | Đòn bẩy 2.0x | 🚀 Trailing"),
+    "PEPE": ("🐸 Meme Thanh khoản lớn", "150$ | Đòn bẩy 2.0x | 🚀 Trailing"),
+    "SEI": ("🌊 Crypto Tốc độ cao", "150$ | Đòn bẩy 2.0x | 🚀 Trailing"),
 
-    # 2. Nhóm Crypto & Layer-1 Chốt cứng tại biên (8 mã)
+    # 2. Nhóm Crypto & Layer-1 Chốt cứng tại biên (9 mã)
     "ETH": ("💎 Crypto Chủ lực", "150$ | Đòn bẩy 3.0x | 🛡️ Chốt biên"),
     "BNB": ("🟡 Crypto Hệ sinh thái", "150$ | Đòn bẩy 3.0x | 🛡️ Chốt biên"),
     "ADA": ("🔵 Crypto Layer-1", "150$ | Đòn bẩy 3.0x | 🛡️ Chốt biên"),
@@ -56,11 +59,13 @@ SECTOR_MAP = {
     "DOT": ("🟣 Crypto Đa chuỗi", "150$ | Đòn bẩy 2.0x | 🛡️ Chốt biên"),
     "LTC": ("🥈 Crypto Lâu đời", "150$ | Đòn bẩy 2.5x | 🛡️ Chốt biên"),
     "SUI": ("💧 Crypto Thế hệ mới", "150$ | Đòn bẩy 2.0x | 🛡️ Chốt biên"),
+    "NEAR": ("🌐 Crypto AI/Layer-1", "150$ | Đòn bẩy 2.0x | 🛡️ Chốt biên"),
 
-    # 3. Nhóm Hàng hóa & Cổ phiếu Mỹ tinh chọn (7 mã)
+    # 3. Nhóm Hàng hóa & Cổ phiếu Mỹ tinh chọn (8 mã)
     "XAU": ("🥇 Vàng Quốc tế", "150$ | Đòn bẩy 10.0x | 🚀 Trailing"),
     "XAG": ("🥈 Bạc Quốc tế", "150$ | Đòn bẩy 3.0x | 🚀 Trailing"),
     "CL": ("🛢️ Dầu thô WTI", "150$ | Đòn bẩy 2.5x | 🛡️ Chốt biên"),
+    "MSTR": ("₿ Cổ phiếu Kho bạc BTC", "150$ | Đòn bẩy 2.0x | 🛡️ Chốt biên"),
     "COIN": ("🏦 Cổ phiếu Crypto", "150$ | Đòn bẩy 2.0x | 🚀 Trailing"),
     "META": ("🌐 Cổ phiếu Công nghệ", "150$ | Đòn bẩy 2.5x | 🚀 Trailing"),
     "AMD": ("💻 Cổ phiếu Bán dẫn", "150$ | Đòn bẩy 2.5x | 🛡️ Chốt biên"),

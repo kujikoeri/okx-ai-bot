@@ -122,6 +122,18 @@ def start_okx_futures_grid(
             return False, str(e)
 
     # 2B. CHẾ ĐỘ TÀI KHOẢN THẬT (OKX_DEMO_MODE=0): Mở Bot Lưới + gắn sẵn TP/SL cứng lên sàn OKX
+
+    # Danh sách 12 mã tối ưu chế độ Trailing Dời biên (từ Backtest 6 năm)
+    TRAILING_SYMBOLS = {
+        "BTC-USDT-SWAP", "SOL-USDT-SWAP", "XRP-USDT-SWAP", "DOGE-USDT-SWAP",
+        "XLM-USDT-SWAP", "AVAX-USDT-SWAP", "UNI-USDT-SWAP", "AAVE-USDT-SWAP",
+        "ATOM-USDT-SWAP", "PEPE-USDT-SWAP", "SEI-USDT-SWAP",
+        "XAU-USDT-SWAP", "XAG-USDT-SWAP", "COIN-USDT-SWAP", "META-USDT-SWAP"
+    }
+
+    use_trailing = inst_id.upper() in TRAILING_SYMBOLS
+
+    # 2B. CHẾ ĐỘ TÀI KHOẢN THẬT (OKX_DEMO_MODE=0)
     path = "/api/v5/tradingBot/grid/order-algo"
     payload = {
         "instId": inst_id,
@@ -141,8 +153,13 @@ def start_okx_futures_grid(
             payload["moveUp"] = True
         elif direction == "short":
             payload["moveDown"] = True
+    else:
+        if tp_px and float(tp_px) > 0:
+            payload["tpTriggerPx"] = _round_tick(float(tp_px), tick_sz)
+
     if sl_px and float(sl_px) > 0:
         payload["slTriggerPx"] = _round_tick(float(sl_px), tick_sz)
+
     body_str = json.dumps(payload)
     try:
         res = requests.post(BASE_URL + path, headers=_sign_request("POST", path, body_str), data=body_str, timeout=10).json()
