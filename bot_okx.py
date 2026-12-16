@@ -419,13 +419,11 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         conn.close()
 
 
-def estimate_grid_pnl(sym: str, mode: str, entry_px: float, cur_px: float, atr: float, created_at: str) -> str:
+def calc_pnl_numbers(sym: str, mode: str, entry_px: float, cur_px: float, atr: float, created_at: str) -> tuple:
     if not entry_px or entry_px <= 0:
-        return "Chưa có dữ liệu giá vào"
-
+        return 0.0, 0.0, 2.0, 0.0, 0.0
     _, cap_info = get_sector_info(sym)
-    match = re.search(r"(\d+(?:\.\d+)?)x", cap_info)
-    lev = float(match.group(1)) if match else 2.0
+    lev = 2.5 if "2.5x" in cap_info else 2.0
     capital = 100.0
 
     if mode == "Long Grid":
@@ -439,52 +437,59 @@ def estimate_grid_pnl(sym: str, mode: str, entry_px: float, cur_px: float, atr: 
         days_open = max(1, (datetime.now() - datetime.strptime(created_at, "%Y-%m-%d %H:%M")).days + 1)
     except Exception:
         days_open = 1
-    grid_profit_pct = round(days_open * (atr / entry_px * 100) * 0.25 * (lev / 2.0), 2)
 
-    pos_pnl_pct = raw_pct * lev * 0.65
+    grid_profit_pct = round(days_open * (atr / entry_px * 100) * 0.25 * (lev / 2.0), 2)
+    pos_pnl_pct = round(raw_pct * lev * 0.65, 1)
     total_pnl_pct = round(pos_pnl_pct + grid_profit_pct, 2)
     total_pnl_usd = round(capital * total_pnl_pct / 100, 2)
+    return total_pnl_usd, total_pnl_pct, lev, pos_pnl_pct, grid_profit_pct
 
-    sign = "+" if total_pnl_usd >= 0 else ""
-    icon = "🟢" if total_pnl_usd >= 0 else "🔴"
-    return f"{icon} **{sign}{total_pnl_usd}$ ({sign}{total_pnl_pct}%)** *(Đòn bẩy {lev}x | Vị thế: {round(pos_pnl_pct,1)}% | Lưới: +{grid_profit_pct}%)*"
+def estimate_grid_pnl(sym: str, mode: str, entry_px: float, cur_px: float, atr: float, created_at: str) -> str:
+    if not entry_px or entry_px <= 0:
+        return "Chưa có dữ liệu giá vào"
+    usd, pct, lev, pos_pct, grid_pct = calc_pnl_numbers(sym, mode, entry_px, cur_px, atr, created_at)
+    sign = "+" if usd >= 0 else ""
+    icon = "🟢" if usd >= 0 else "🔴"
+    return f"{icon} **{sign}{usd}$ ({sign}{pct}%)** *(Đòn bẩy {lev}x | Vị thế: {pos_pct}% | Lưới: +{grid_pct}%)*"
 
-async def daily_health_check():
+async def report_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    conn = sqlite3.connect(DB_FILE)
+    count = conn.execute("SELECT COUNT(*) FROM active_grids WHERE status = 'RUNNING'").fetchone()[0]
+    conn.close()
+    if count == 0:
+        return await update.message.reply_text("📭 Hiện chưa có bot nào đang mở để báo cáo.")
+    await update.message.reply_text(f"⏳ Đang tổng hợp tình hình & lãi/lỗ cho **{count} bot**...", parse_mode="Markdown")
+    tid = getattr(update.effective_message, "message_thread_id", None)
+    asyncio.create_task(daily_health_check(summary_chat_id=update.effective_chat.id, summary_thread_id=None if tid == 1 else tid))
+
+async def daily_health_check(summary_chat_id=None, summary_thread_id=None):
     conn = sqlite3.connect(DB_FILE)
     bots = conn.execute("SELECT id, symbol, mode, min_px, max_px, entry_px, created_at FROM active_grids WHERE status = 'RUNNING'").fetchall()
     conn.close()
+    if not bots:
+        return
+
+    total_cap = len(bots) * 100.0
+    total_pnl_usd = 0.0
+    summary_rows = []
+
     for gid, sym, mode, min_px, max_px, entry_px, created_at in bots:
         try:
             raw_1d = await asyncio.to_thread(fetch_okx_data, sym, TIMEFRAME)
             data = calculate_indicators(raw_1d)
             live_px = await asyncio.to_thread(get_live_price, sym, data["close"])
-            last_candle = raw_1d.iloc[-1]
-            day_high = float(last_candle["high"])
-            day_low = float(last_candle["low"])
-
             pos_pct = round((live_px - min_px) / (max_px - min_px) * 100, 1)
+
+            usd, pct, _, _, _ = calc_pnl_numbers(sym, mode, entry_px, live_px, data["atr"], created_at)
+            total_pnl_usd += usd
             pnl_text = estimate_grid_pnl(sym, mode, entry_px, live_px, data["atr"], created_at)
-            warns, is_danger, is_tp = [], False, False
 
+            warns, is_danger = [], False
             if entry_px and entry_px > 0:
-                sl_long = _fmt_px(entry_px - 2.0 * data["atr"])
-                sl_short = _fmt_px(entry_px + 2.0 * data["atr"])
-
-                if mode == "Long Grid" and (day_low <= sl_long or data["close"] <= sl_long):
-                    warns.append(f"💥 CHẠM SL CỨNG (`{sl_long}`): Đáy nến trong ngày (`{_fmt_px(day_low)}`) đã quét thủng ngưỡng cắt lỗ 2.0xATR!"); is_danger = True
-                elif mode == "Short Grid" and (day_high >= sl_short or data["close"] >= sl_short):
-                    warns.append(f"💥 CHẠM SL CỨNG (`{sl_short}`): Đỉnh nến trong ngày (`{_fmt_px(day_high)}`) đã quét vượt ngưỡng cắt lỗ 2.0xATR!"); is_danger = True
-
-                if not is_danger:
-                    if mode == "Long Grid" and data["close"] >= entry_px + 2.0 * data["atr"]:
-                        warns.append(f"🛡️ DỜI SL VỀ HÒA VỐN: Giá đã lãi vượt +2.0xATR so với giá vào (`{entry_px}`)!")
-                    elif mode == "Short Grid" and data["close"] <= entry_px - 2.0 * data["atr"]:
-                        warns.append(f"🛡️ DỜI SL VỀ HÒA VỐN: Giá đã lãi vượt +2.0xATR so với giá vào (`{entry_px}`)!")
-
-            if mode == "Long Grid" and data["close"] >= max_px:
-                warns.append(f"🎯 CHẠM ĐỈNH BIÊN LƯỚI (`{max_px}`): Cân nhắc chốt lời toàn bộ hoặc bật Trailing Up!"); is_tp = True
-            elif mode == "Short Grid" and data["close"] <= min_px:
-                warns.append(f"🎯 CHẠM ĐÁY BIÊN LƯỚI (`{min_px}`): Cân nhắc chốt lời toàn bộ vị thế!"); is_tp = True
+                if mode == "Long Grid" and live_px >= entry_px + 2.0 * data["atr"]:
+                    warns.append(f"🛡️ DỜI SL VỀ HÒA VỐN: Giá đã lãi vượt +2.0xATR so với giá vào (`{entry_px}`)!")
+                elif mode == "Short Grid" and live_px <= entry_px - 2.0 * data["atr"]:
+                    warns.append(f"🛡️ DỜI SL VỀ HÒA VỐN: Giá đã lãi vượt +2.0xATR so với giá vào (`{entry_px}`)!")
 
             if mode == "Long Grid" and data["close"] < data["ema25"] and data["mdi"] > data["pdi"]:
                 warns.append(f"🚨 EARLY EXIT LONG: Giá thủng EMA25 ({data['ema25']}) + MDI cắt lên PDI!"); is_danger = True
@@ -492,13 +497,12 @@ async def daily_health_check():
                 warns.append(f"🚨 EARLY EXIT SHORT: Giá vượt EMA25 ({data['ema25']}) + PDI cắt lên MDI!"); is_danger = True
             elif mode.startswith("Trung") and data["adx"] > 25:
                 warns.append(f"⚠️ SÓNG MẠNH (ADX 1D = {data['adx']}): Cân nhắc đóng Bot Neutral!"); is_danger = True
-
             if data["d1"]["adx"] > 40 and data["d1"]["adx"] < data["d1"]["prev_adx"]:
-                warns.append(f"📈 ADX ĐẠT ĐỈNH ({data['adx']}): Tiếp tục gồng sóng theo biên lưới (đã tắt chốt non ở ADX 40).")
+                warns.append(f"💰 CHỐT LỜI LƯỚI: ADX đạt đỉnh ({data['adx']}) và đang quay đầu giảm!")
 
             target_topic = THREAD_ALERT if is_danger else THREAD_REPORT
             header = "‼️ **CẢNH BÁO RỦI RO / ĐÓNG BOT KHẨN**" if is_danger else "📊 **BÁO CÁO QUẢN LÝ BOT LƯỚI**"
-            status = "🔴 NÊN ĐÓNG BOT NGAY" if is_danger else ("💰 CHẠM MỤC TIÊU CHỐT LỜI" if is_tp else ("🟡 GỒNG SÓNG / KHÓA HÒA VỐN" if warns else "🟢 TIẾP TỤC GIỮ BOT"))
+            status = "🔴 NÊN ĐÓNG BOT NGAY" if is_danger else ("🟡 KHÓA LÃI / THEO DÕI" if warns else "🟢 TIẾP TỤC GIỮ BOT")
             detail = "\n".join([f"  {w}" for w in warns]) if warns else "  ✅ Cấu trúc EMA12/25, TSI & DMI khung 1D vẫn an toàn."
 
             rep = (f"{header} (ID #{gid})\n"
@@ -508,14 +512,34 @@ async def daily_health_check():
                    f"• Chỉ báo 1D: EMA25 `{data['ema25']}` | TSI `{data['tsi']}`/`{data['tsi_sig']}`\n\n"
                    f"Đánh giá:\n{detail}")
             await send_to_topic(rep, topic_id=target_topic, reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🛑 Đã đóng bot này trên OKX", callback_data=f"C|{gid}")]]))
+
+            short_sym = sym.replace("-USDT-SWAP", "")
+            s_icon = "🔴" if is_danger else ("🟢" if usd >= 0 else "🟠")
+            sign = "+" if usd >= 0 else ""
+            summary_rows.append(f"{s_icon} `#{gid} {short_sym}` ({mode.replace(' Grid', '')}): **{sign}{usd:.2f}$** (`{sign}{pct}%`)")
         except Exception as e:
             print(f"Lỗi kiểm tra #{gid}: {e}", flush=True)
+
+    # Gửi bảng tổng hợp 1 tin nhắn duy nhất
+    total_pnl_usd = round(total_pnl_usd, 2)
+    total_roi = round((total_pnl_usd / total_cap) * 100, 2) if total_cap > 0 else 0.0
+    t_sign = "+" if total_pnl_usd >= 0 else ""
+    t_icon = "💰" if total_pnl_usd >= 0 else "📉"
+    summary_text = (
+        f"📋 **BẢNG TỔNG HỢP DANH MỤC BOT ({len(bots)} BOT)**\n"
+        f"• Tổng vốn đang chạy: **`{total_cap:,.0f}$`** *(100$/bot)*\n"
+        f"• Tổng Lãi/Lỗ tạm tính: {t_icon} **`{t_sign}{total_pnl_usd:,.2f}$` (`{t_sign}{total_roi}%`)**\n\n"
+        + "\n".join(summary_rows)
+    )
+    if summary_chat_id:
+        await tg_app.bot.send_message(chat_id=summary_chat_id, message_thread_id=summary_thread_id, text=summary_text, parse_mode="Markdown")
+    await send_to_topic(summary_text, topic_id=THREAD_REPORT)
 
 async def main():
     keep_alive()
     cmds = [
         ("start", start_command), ("help", help_command), ("status", status_command),
-        ("grid", grid_command), ("backtest", backtest_command), ("list", list_symbols_command),
+        ("report", report_command), ("grid", grid_command), ("list", list_symbols_command),
         ("add", add_symbol_command), ("remove", remove_symbol_command), ("id", id_command)
     ]
     for cmd, fn in cmds:
@@ -525,9 +549,9 @@ async def main():
     await tg_app.initialize(); await restore_from_pinned_message(); await sync_to_pinned_message()
     try:
         await tg_app.bot.set_my_commands([
-            ("status", "Kiểm tra bot đang chạy & Quét Top 5"),
-            ("grid", "Phân tích Đa khung 1 mã (VD: /grid BTC)"),
-            ("backtest", "Kiểm chứng lịch sử 2021-2026 trên OKX (VD: /backtest XAU)"),
+            ("report", "Báo cáo lãi/lỗ & sức khỏe toàn bộ bot ngay"),
+            ("status", "Kiểm tra danh sách bot đang chạy & Quét Top 5"),
+            ("grid", "Phân tích Đa khung + TSI 1 mã (VD: /grid BTC)"),
             ("add", "Thêm nhiều mã (VD: /add NVDA XAU)"),
             ("remove", "Xóa bớt mã (VD: /remove TSLA META)"),
             ("list", "Xem danh sách mã đang theo dõi"),
