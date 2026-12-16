@@ -2,15 +2,16 @@ import os
 import re
 import hmac
 import json
+import math
 import base64
 import hashlib
 import requests
 from datetime import datetime, timezone
 
-OKX_API_KEY = os.getenv("OKX_API_KEY", "").strip()
-OKX_SECRET_KEY = os.getenv("OKX_SECRET_KEY", "").strip()
-OKX_PASSPHRASE = os.getenv("OKX_PASSPHRASE", "").strip()
-OKX_DEMO_MODE = os.getenv("OKX_DEMO_MODE", "1").strip()
+OKX_API_KEY = os.getenv("OKX_API_KEY", "9253e30d-6a42-4617-a901-a01912d4b13f")
+OKX_SECRET_KEY = os.getenv("OKX_SECRET_KEY", "9DFDD95060C2CB42C94DF54F365CD87F")
+OKX_PASSPHRASE = os.getenv("OKX_PASSPHRASE", "Giang_boy3317@#$")
+OKX_DEMO_MODE = os.getenv("OKX_DEMO_MODE", "1")  # "1" = Demo Trading, "0" = Tài khoản thật
 BASE_URL = "https://okx.com"
 
 def _sign_request(method: str, request_path: str, body_str: str = "") -> dict:
@@ -47,13 +48,29 @@ def parse_lev_and_cap(cap_info: str) -> tuple:
     lev = str(int(float(m_lev.group(1)))) if m_lev else "2"
     return cap, lev
 
+def _calc_contract_sz(inst_id: str, sz_usdt: float, lev: str, ref_px: float) -> str:
+    # Lấy thông số quy đổi hợp đồng (ctVal & lotSz) từ OKX Public API
+    try:
+        info = requests.get(f"{BASE_URL}/api/v5/public/instruments?instType=SWAP&instId={inst_id}", timeout=8).json()
+        item = (info.get("data") or [{}])[0]
+        ct_val = float(item.get("ctVal", 1.0))
+        lot_sz = float(item.get("lotSz", 1.0))
+        min_sz = float(item.get("minSz", 1.0))
+        notional = sz_usdt * float(lev)
+        raw_contracts = notional / (ref_px * ct_val)
+        steps = max(1, math.floor(raw_contracts / lot_sz))
+        contracts = max(min_sz, round(steps * lot_sz, 6))
+        return str(int(contracts)) if contracts.is_integer() else str(contracts)
+    except Exception:
+        return "1"
+
 def start_okx_futures_grid(inst_id: str, mode: str, min_px: float, max_px: float, grids: int, sz_usdt: float = 100.0, lev: str = "2") -> tuple:
     if not OKX_API_KEY:
         return False, "Chưa cấu hình OKX_API_KEY trên Render"
 
     direction = "long" if "Long" in mode else ("short" if "Short" in mode else "neutral")
 
-    # 1. Cài đặt đòn bẩy Isolated trước khi tạo bot
+    # 1. Cài đặt đòn bẩy Isolated trước khi vào lệnh
     lev_path = "/api/v5/account/set-leverage"
     lev_body = json.dumps({"instId": inst_id, "lever": str(lev), "mgnMode": "isolated"})
     try:
@@ -61,7 +78,31 @@ def start_okx_futures_grid(inst_id: str, mode: str, min_px: float, max_px: float
     except Exception:
         pass
 
-    # 2. Gửi lệnh khởi tạo Bot Lưới Futures
+    # 2A. CHẾ ĐỘ DEMO TRADING: Mở vị thế Futures chuẩn (/api/v5/trade/order) bằng tiền ảo
+    if OKX_DEMO_MODE == "1":
+        side = "sell" if direction == "short" else "buy"
+        mid_px = (float(min_px) + float(max_px)) / 2.0
+        sz_contracts = _calc_contract_sz(inst_id, sz_usdt, lev, mid_px)
+        path = "/api/v5/trade/order"
+        payload = {
+            "instId": inst_id,
+            "tdMode": "isolated",
+            "side": side,
+            "ordType": "market",
+            "sz": sz_contracts
+        }
+        body_str = json.dumps(payload)
+        try:
+            res = requests.post(BASE_URL + path, headers=_sign_request("POST", path, body_str), data=body_str, timeout=10).json()
+            data_list = res.get("data") or []
+            if res.get("code") == "0" and len(data_list) > 0 and data_list[0].get("ordId"):
+                # Lưu kèm chiều lệnh vào mã algo_id để khi đóng biết chính xác vị thế cần đóng
+                return True, f"DEMO_{side.upper()}_{data_list[0]['ordId']}"
+            return False, _extract_okx_error(res)
+        except Exception as e:
+            return False, str(e)
+
+    # 2B. CHẾ ĐỘ TIỀN THẬT (OKX_DEMO_MODE=0): Mở Bot Lưới Futures nguyên bản trên OKX
     path = "/api/v5/tradingBot/grid/order-algo"
     payload = {
         "instId": inst_id,
@@ -89,6 +130,21 @@ def start_okx_futures_grid(inst_id: str, mode: str, min_px: float, max_px: float
 def stop_okx_futures_grid(inst_id: str, algo_id: str) -> tuple:
     if not OKX_API_KEY or not algo_id:
         return False, "Thiếu API Key hoặc algo_id"
+
+    # 1. ĐÓNG VỊ THẾ DEMO TRADING (/api/v5/trade/close-position)
+    if str(algo_id).startswith("DEMO_") or OKX_DEMO_MODE == "1":
+        path = "/api/v5/trade/close-position"
+        payload = {"instId": inst_id, "mgnMode": "isolated"}
+        body_str = json.dumps(payload)
+        try:
+            res = requests.post(BASE_URL + path, headers=_sign_request("POST", path, body_str), data=body_str, timeout=10).json()
+            if res.get("code") == "0":
+                return True, "Đã đóng toàn bộ vị thế Demo trên OKX"
+            return False, _extract_okx_error(res)
+        except Exception as e:
+            return False, str(e)
+
+    # 2. DỪNG BOT LƯỚI TRÊN TÀI KHOẢN THẬT
     path = "/api/v5/tradingBot/grid/stop-order-algo"
     payload = [{"algoId": str(algo_id), "instId": inst_id, "algoOrdType": "contract_grid", "stopType": "1"}]
     body_str = json.dumps(payload)
