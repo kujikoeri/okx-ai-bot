@@ -82,7 +82,10 @@ def _calc_contract_sz(meta: dict, sz_usdt: float, lev: str, ref_px: float) -> st
     except Exception:
         return "1"
 
-def start_okx_futures_grid(inst_id: str, mode: str, min_px: float, max_px: float, grids: int, sz_usdt: float = 100.0, lev: str = "2") -> tuple:
+def start_okx_futures_grid(
+    inst_id: str, mode: str, min_px: float, max_px: float, grids: int,
+    sz_usdt: float = 100.0, lev: str = "2", tp_px: float = 0.0, sl_px: float = 0.0
+) -> tuple:
     api_key = os.getenv("OKX_API_KEY", "").strip()
     demo_mode = os.getenv("OKX_DEMO_MODE", "0").strip()
     if not api_key:
@@ -106,13 +109,7 @@ def start_okx_futures_grid(inst_id: str, mode: str, min_px: float, max_px: float
         mid_px = (float(min_px) + float(max_px)) / 2.0
         sz_contracts = _calc_contract_sz(meta, sz_usdt, lev, mid_px)
         path = "/api/v5/trade/order"
-        payload = {
-            "instId": inst_id,
-            "tdMode": "isolated",
-            "side": side,
-            "ordType": "market",
-            "sz": sz_contracts
-        }
+        payload = {"instId": inst_id, "tdMode": "isolated", "side": side, "ordType": "market", "sz": sz_contracts}
         body_str = json.dumps(payload)
         try:
             res = requests.post(BASE_URL + path, headers=_sign_request("POST", path, body_str), data=body_str, timeout=10).json()
@@ -123,7 +120,7 @@ def start_okx_futures_grid(inst_id: str, mode: str, min_px: float, max_px: float
         except Exception as e:
             return False, str(e)
 
-    # 2B. CHẾ ĐỘ TÀI KHOẢN THẬT (OKX_DEMO_MODE=0): Mở Bot Lưới Futures nguyên bản trên OKX
+    # 2B. CHẾ ĐỘ TÀI KHOẢN THẬT (OKX_DEMO_MODE=0): Mở Bot Lưới + gắn sẵn TP/SL cứng lên sàn OKX
     path = "/api/v5/tradingBot/grid/order-algo"
     payload = {
         "instId": inst_id,
@@ -138,6 +135,11 @@ def start_okx_futures_grid(inst_id: str, mode: str, min_px: float, max_px: float
         "sz": str(round(float(sz_usdt), 2)),
         "stopType": "1"
     }
+    if tp_px and float(tp_px) > 0:
+        payload["tpTriggerPx"] = _round_tick(float(tp_px), tick_sz)
+    if sl_px and float(sl_px) > 0:
+        payload["slTriggerPx"] = _round_tick(float(sl_px), tick_sz)
+
     body_str = json.dumps(payload)
     try:
         res = requests.post(BASE_URL + path, headers=_sign_request("POST", path, body_str), data=body_str, timeout=10).json()
@@ -154,7 +156,6 @@ def stop_okx_futures_grid(inst_id: str, algo_id: str) -> tuple:
     if not api_key or not algo_id:
         return False, "Thiếu API Key hoặc algo_id"
 
-    # 1. ĐÓNG VỊ THẾ DEMO TRADING
     if str(algo_id).startswith("DEMO_") or demo_mode == "1":
         path = "/api/v5/trade/close-position"
         payload = {"instId": inst_id, "mgnMode": "isolated"}
@@ -167,7 +168,6 @@ def stop_okx_futures_grid(inst_id: str, algo_id: str) -> tuple:
         except Exception as e:
             return False, str(e)
 
-    # 2. DỪNG BOT LƯỚI NGUYÊN BẢN TRÊN TÀI KHOẢN THẬT
     path = "/api/v5/tradingBot/grid/stop-order-algo"
     payload = [{"algoId": str(algo_id), "instId": inst_id, "algoOrdType": "contract_grid", "stopType": "1"}]
     body_str = json.dumps(payload)

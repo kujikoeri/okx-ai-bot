@@ -401,14 +401,33 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if existing:
                 return await query.message.reply_text(f"⚠️ Cặp `{full_sym}` đã có Bot `#{existing[0]}` đang chạy rồi!", parse_mode="Markdown")
 
-            # 1. Gửi lệnh mở Bot Lưới sang OKX Demo Trading
+            # 1. Tính TP / SL cứng theo ATR thực tế & gửi lệnh mở Bot Lưới sang OKX
             _, cap_info = get_sector_info(full_sym)
             sz_usdt, lev = parse_lev_and_cap(cap_info)
+            tp_px, sl_px = 0.0, 0.0
+            try:
+                raw_1d, raw_3d, raw_1w = await asyncio.gather(
+                    asyncio.to_thread(fetch_okx_data, full_sym, "1D", 120),
+                    asyncio.to_thread(fetch_okx_data, full_sym, "3D", 100),
+                    asyncio.to_thread(fetch_okx_data, full_sym, "1W", 100),
+                )
+                ind = calculate_indicators(raw_1d, raw_3d, raw_1w)
+                cur_px = await asyncio.to_thread(get_live_price, full_sym, ind["close"])
+                atr_val = ind["atr"]
+                if full_mode == "Long Grid":
+                    tp_px = float(max_px)
+                    sl_px = max(float(min_px) * 0.98, cur_px - 2.0 * atr_val)
+                elif full_mode == "Short Grid":
+                    tp_px = float(min_px)
+                    sl_px = min(float(max_px) * 1.02, cur_px + 2.0 * atr_val)
+            except Exception:
+                pass
+
             ok, algo_res = await asyncio.to_thread(
-                start_okx_futures_grid, full_sym, full_mode, float(min_px), float(max_px), int(grids), sz_usdt, lev
+                start_okx_futures_grid, full_sym, full_mode, float(min_px), float(max_px), int(grids), sz_usdt, lev, tp_px, sl_px
             )
             if not ok:
-                return await query.message.reply_text(f"❌ **OKX Demo từ chối mở Bot `{full_sym}`:**\n`{algo_res}`", parse_mode="Markdown")
+                return await query.message.reply_text(f"❌ **OKX từ chối mở Bot `{full_sym}`:**\n`{algo_res}`", parse_mode="Markdown")
 
             # 2. Lưu vào SQLite kèm mã algo_id thật từ OKX
             c.execute(
@@ -522,7 +541,7 @@ async def report_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     tid = getattr(update.effective_message, "message_thread_id", None)
     asyncio.create_task(daily_health_check(summary_chat_id=update.effective_chat.id, summary_thread_id=None if tid == 1 else tid))
 
-async def daily_health_check(summary_chat_id=None, summary_thread_id=None):
+async def daily_health_check(summary_chat_id=None, summary_thread_id=None, silent_ok=False):
     conn = sqlite3.connect(DB_FILE)
     bots = conn.execute("SELECT id, symbol, mode, min_px, max_px, entry_px, created_at, algo_id FROM active_grids WHERE status = 'RUNNING'").fetchall()
     conn.close()
@@ -594,6 +613,8 @@ async def daily_health_check(summary_chat_id=None, summary_thread_id=None):
                    f"• Chỉ báo 1D: EMA25 `{data['ema25']}` | TSI `{data['tsi']}`/`{data['tsi_sig']}`\n\n"
                    f"Đánh giá:\n{detail}")
             await send_to_topic(rep, topic_id=target_topic, reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🛑 Đã đóng bot này trên OKX", callback_data=f"C|{gid}")]]))
+            if not silent_ok or warns:
+                await send_to_topic(rep, topic_id=target_topic, reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(f"🛑 Đóng Bot #{gid} trên OKX", callback_data=f"C|{gid}")]]))
 
             short_sym = sym.replace("-USDT-SWAP", "")
             s_icon = "🔴" if is_danger else ("🟢" if usd >= 0 else "🟠")
@@ -616,7 +637,7 @@ async def daily_health_check(summary_chat_id=None, summary_thread_id=None):
     if summary_chat_id:
         await tg_app.bot.send_message(chat_id=summary_chat_id, message_thread_id=summary_thread_id, text=summary_text, parse_mode="Markdown")
     # Chỉ gửi bản sao vào Topic Báo Cáo nếu người dùng gõ /report từ Topic khác (hoặc khi chạy tự động lúc 07:05)
-    if str(summary_thread_id) != str(THREAD_REPORT):
+    elif not silent_ok and str(summary_thread_id) != str(THREAD_REPORT):
         await send_to_topic(summary_text, topic_id=THREAD_REPORT)
 
 async def main():
@@ -651,6 +672,7 @@ async def main():
     await tg_app.start(); await tg_app.updater.start_polling()
     scheduler.add_job(scan_market_job, 'cron', hour=7, minute=3)
     scheduler.add_job(daily_health_check, 'cron', hour=7, minute=5)
+    scheduler.add_job(daily_health_check, 'cron', minute='1,16,31,46', kwargs={"silent_ok": True})
     scheduler.start()
     print("🚀 AI Bot Lưới Đa Khung + Backtest Engine đã sẵn sàng!")
     await scan_market_job()
