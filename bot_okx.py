@@ -14,7 +14,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from indicators import fetch_okx_data, calculate_indicators, evaluate_grid_signal
 from okx_favorites import get_okx_favorites, add_favorites, remove_favorites
 from backtest_engine import run_telegram_backtest
-from okx_grid_trader import start_okx_futures_grid, stop_okx_futures_grid, parse_lev_and_cap, get_active_okx_grid_symbols
+from okx_grid_trader import start_okx_futures_grid, stop_okx_futures_grid, parse_lev_and_cap
 from pnl_tracker import init_pnl_table, pnl_command, build_pnl_report, PNL_TOPIC_ID
 
 
@@ -340,9 +340,7 @@ def get_running_symbols() -> set:
     conn = sqlite3.connect(DB_FILE)
     rows = conn.execute("SELECT symbol FROM active_grids WHERE status = 'RUNNING'").fetchall()
     conn.close()
-    db_syms = {r[0] for r in rows}
-    okx_syms = get_active_okx_grid_symbols()
-    return db_syms | okx_syms
+    return {r[0] for r in rows}
     
 def get_live_price(inst_id: str, fallback_px: float = 0.0) -> float:
     import urllib.request
