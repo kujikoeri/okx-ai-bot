@@ -15,6 +15,7 @@ from indicators import fetch_okx_data, calculate_indicators, evaluate_grid_signa
 from okx_favorites import get_okx_favorites, add_favorites, remove_favorites
 from backtest_engine import run_telegram_backtest
 from okx_grid_trader import start_okx_futures_grid, stop_okx_futures_grid, parse_lev_and_cap, get_active_okx_grid_symbols
+from pnl_tracker import init_pnl_table, pnl_command, build_pnl_report, PNL_TOPIC_ID
 
 
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
@@ -27,32 +28,45 @@ DB_FILE = "okx_ai_grid.db"
 TIMEFRAME = "1D"
 VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 
-SECTOR_MAP = {
-    "BTC": ("🪙 Crypto Chủ lực", "150$ | Đòn bẩy 3.0x"), "ETH": ("🪙 Crypto Chủ lực", "150$ | Đòn bẩy 2.5x"),
-    "SOL": ("🪙 Crypto Biên độ cao", "150$ | Đòn bẩy 2.5x"), "XRP": ("🪙 Crypto", "150$ | Đòn bẩy 2.0x"),
-    "BNB": ("🪙 Crypto Chủ lực", "150$ | Đòn bẩy 2.5x"), "DOGE": ("🪙 Crypto Biên độ cao", "150$ | Đòn bẩy 2.0x"),
-    "ADA": ("🪙 Crypto", "150$ | Đòn bẩy 2.0x"), "AVAX": ("🪙 Crypto Biên độ cao", "150$ | Đòn bẩy 2.0x"),
-    "LINK": ("🪙 Crypto", "150$ | Đòn bẩy 2.0x"), "DOT": ("🪙 Crypto", "150$ | Đòn bẩy 2.0x"),
-    "TON": ("🪙 Crypto", "150$ | Đòn bẩy 2.0x"), "SUI": ("🪙 Crypto Biên độ cao", "150$ | Đòn bẩy 2.0x"),
-    "LTC": ("🪙 Crypto Chủ lực", "150$ | Đòn bẩy 2.5x"), "BCH": ("🪙 Crypto", "150$ | Đòn bẩy 2.0x"),
-    "UNI": ("🪙 Crypto", "150$ | Đòn bẩy 2.0x"), "AAVE": ("🪙 Crypto", "150$ | Đòn bẩy 2.0x"),
-    "XAU": ("🥇 Vàng / Chỉ số", "150$ | Đòn bẩy 5.0x"), "XAG": ("🥇 Vàng / Chỉ số", "150$ | Đòn bẩy 3.0x"),
-    "CL": ("🥇 Vàng / Hàng hóa", "150$ | Đòn bẩy 2.5x"), "US500": ("🥇 Vàng / Chỉ số", "150$ | Đòn bẩy 3.0x"),
-    "USTEC": ("🥇 Vàng / Chỉ số", "150$ | Đòn bẩy 3.0x"), "NVDA": ("💻 Công nghệ / Bán dẫn", "150$ | Đòn bẩy 2.5x"),
-    "AAPL": ("💻 Công nghệ / Bán dẫn", "150$ | Đòn bẩy 2.5x"), "MSFT": ("💻 Công nghệ / Bán dẫn", "150$ | Đòn bẩy 2.5x"),
-    "GOOGL": ("💻 Công nghệ / Bán dẫn", "150$ | Đòn bẩy 2.5x"), "AMZN": ("💻 Công nghệ / Bán dẫn", "150$ | Đòn bẩy 2.5x"),
-    "META": ("💻 Công nghệ / Bán dẫn", "150$ | Đòn bẩy 2.5x"), "TSLA": ("💻 Công nghệ / Bán dẫn", "150$ | Đòn bẩy 2.0x"),
-    "AMD": ("💻 Công nghệ / Bán dẫn", "150$ | Đòn bẩy 2.5x"), "NFLX": ("💻 Công nghệ / Bán dẫn", "150$ | Đòn bẩy 2.5x"),
-    "PLTR": ("💻 Công nghệ / Bán dẫn", "150$ | Đòn bẩy 2.0x"), "COIN": ("🏦 Tài chính", "150$ | Đòn bẩy 2.0x"),
-    "JPM": ("🏦 Tài chính", "150$ | Đòn bẩy 2.5x"), "GS": ("🏦 Tài chính", "150$ | Đòn bẩy 2.5x"),
-    "HOOD": ("🏦 Tài chính", "150$ | Đòn bẩy 2.0x"), "V": ("🏦 Tài chính", "150$ | Đòn bẩy 2.5x"),
-    "GE": ("🏭 Công nghiệp & Bán lẻ", "150$ | Đòn bẩy 2.5x"), "BA": ("🏭 Công nghiệp & Bán lẻ", "150$ | Đòn bẩy 2.5x"),
-    "WMT": ("🏭 Công nghiệp & Bán lẻ", "150$ | Đòn bẩy 3.0x"), "COST": ("🏭 Công nghiệp & Bán lẻ", "150$ | Đòn bẩy 2.5x"),
-    "NKE": ("🏭 Công nghiệp & Bán lẻ", "150$ | Đòn bẩy 2.5x"), "LLY": ("💊 Y tế & Dược phẩm", "150$ | Đòn bẩy 2.5x"),
-    "UNH": ("💊 Y tế & Dược phẩm", "150$ | Đòn bẩy 2.5x"), "JNJ": ("💊 Y tế & Dược phẩm", "150$ | Đòn bẩy 2.5x"),
-    "PFE": ("💊 Y tế & Dược phẩm", "150$ | Đòn bẩy 2.5x"), "MRK": ("💊 Y tế & Dược phẩm", "150$ | Đòn bẩy 2.5x"),
-    "ISRG": ("💊 Y tế & Dược phẩm", "150$ | Đòn bẩy 2.5x"),
+# Danh sách 12 mã tự động BẬT Trailing Dời biên (moveUp / moveDown) dựa trên Backtest 6 năm
+# Các mã còn lại sẽ tự động CHỐT CỨNG tại biên trên/dưới
+TRAILING_ASSETS = {
+    "BTC", "SOL", "XRP", "DOGE", "XLM", "AVAX",
+    "UNI", "AAVE", "XAU", "XAG", "COIN", "META"
 }
+MAX_ACTIVE_BOTS = 6  # Giới hạn tối đa 6 bot chạy đồng thời trên OKX (6 x 150$ = 900$)
+
+SECTOR_MAP = {
+    # 1. Nhóm Crypto & DeFi Bật Trailing Dời biên (8 mã)
+    "BTC": ("₿ Crypto Chủ lực", "150$ | Đòn bẩy 4.0x | 🚀 Trailing"),
+    "SOL": ("⚡ Crypto Biên độ cao", "150$ | Đòn bẩy 3.0x | 🚀 Trailing"),
+    "XRP": ("🌊 Crypto Thanh khoản lớn", "150$ | Đòn bẩy 3.0x | 🚀 Trailing"),
+    "DOGE": ("🐕 Crypto Biên độ cao", "150$ | Đòn bẩy 2.5x | 🚀 Trailing"),
+    "XLM": ("✨ Crypto Thanh toán", "150$ | Đòn bẩy 3.0x | 🚀 Trailing"),
+    "AVAX": ("🔺 Crypto Layer-1", "150$ | Đòn bẩy 2.0x | 🚀 Trailing"),
+    "UNI": ("🦄 DeFi Đầu ngành", "150$ | Đòn bẩy 2.0x | 🚀 Trailing"),
+    "AAVE": ("👻 DeFi Lending", "150$ | Đòn bẩy 2.0x | 🚀 Trailing"),
+
+    # 2. Nhóm Crypto & Layer-1 Chốt cứng tại biên (8 mã)
+    "ETH": ("💎 Crypto Chủ lực", "150$ | Đòn bẩy 3.0x | 🛡️ Chốt biên"),
+    "BNB": ("🟡 Crypto Hệ sinh thái", "150$ | Đòn bẩy 3.0x | 🛡️ Chốt biên"),
+    "ADA": ("🔵 Crypto Layer-1", "150$ | Đòn bẩy 3.0x | 🛡️ Chốt biên"),
+    "LINK": ("🔗 Crypto Oracle", "150$ | Đòn bẩy 3.0x | 🛡️ Chốt biên"),
+    "TRX": ("⚡ Crypto Ổn định cao", "150$ | Đòn bẩy 3.5x | 🛡️ Chốt biên"),
+    "DOT": ("🟣 Crypto Đa chuỗi", "150$ | Đòn bẩy 2.0x | 🛡️ Chốt biên"),
+    "LTC": ("🥈 Crypto Lâu đời", "150$ | Đòn bẩy 2.5x | 🛡️ Chốt biên"),
+    "SUI": ("💧 Crypto Thế hệ mới", "150$ | Đòn bẩy 2.0x | 🛡️ Chốt biên"),
+
+    # 3. Nhóm Hàng hóa & Cổ phiếu Mỹ tinh chọn (7 mã)
+    "XAU": ("🥇 Vàng Quốc tế", "150$ | Đòn bẩy 10.0x | 🚀 Trailing"),
+    "XAG": ("🥈 Bạc Quốc tế", "150$ | Đòn bẩy 3.0x | 🚀 Trailing"),
+    "CL": ("🛢️ Dầu thô WTI", "150$ | Đòn bẩy 2.5x | 🛡️ Chốt biên"),
+    "COIN": ("🏦 Cổ phiếu Crypto", "150$ | Đòn bẩy 2.0x | 🚀 Trailing"),
+    "META": ("🌐 Cổ phiếu Công nghệ", "150$ | Đòn bẩy 2.5x | 🚀 Trailing"),
+    "AMD": ("💻 Cổ phiếu Bán dẫn", "150$ | Đòn bẩy 2.5x | 🛡️ Chốt biên"),
+    "NVDA": ("🤖 Cổ phiếu AI/Chip", "150$ | Đòn bẩy 2.5x | 🛡️ Chốt biên"),
+}
+
 
 def _fmt_px(x: float) -> float:
     return round(float(x), 8)
@@ -405,6 +419,19 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             existing = c.execute("SELECT id FROM active_grids WHERE symbol = ? AND status = 'RUNNING'", (full_sym,)).fetchone()
             if existing:
                 return await query.message.reply_text(f"⚠️ Cặp `{full_sym}` đã có Bot `#{existing[0]}` đang chạy rồi!", parse_mode="Markdown")
+            
+            running_now = await asyncio.to_thread(get_running_symbols)
+            if full_sym in running_now:
+                return await query.message.reply_text(
+                    f"⚠️ **Bot `{full_sym}` hiện đang chạy trên OKX rồi**, bỏ qua để tránh mở trùng!",
+                    parse_mode="Markdown"
+                )
+            if len(running_now) >= MAX_ACTIVE_BOTS:
+                return await query.message.reply_text(
+                    f"🛑 **ĐÃ ĐẠT GIỚI HẠN TỐI ĐA {MAX_ACTIVE_BOTS} BOT CÙNG LÚC** (`{len(running_now)}/{MAX_ACTIVE_BOTS}`).\n"
+                    f"Hãy đợi ít nhất 1 bot chốt lời/đóng lệnh trước khi mở thêm **`{full_sym}`**!",
+                    parse_mode="Markdown"
+                )
 
             # 1. Tính TP / SL cứng theo ATR thực tế & gửi lệnh mở Bot Lưới sang OKX
             _, cap_info = get_sector_info(full_sym)
@@ -428,8 +455,12 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             except Exception:
                 pass
 
+            base_sym = full_sym.split("-")[0].upper()
+            use_trail = base_sym in TRAILING_ASSETS
+            mode_tag = "🚀 Trailing Dời biên" if use_trail else "🛡️ Chốt cứng tại biên"
+
             ok, algo_res = await asyncio.to_thread(
-                start_okx_futures_grid, full_sym, full_mode, float(min_px), float(max_px), int(grids), sz_usdt, lev, tp_px, sl_px
+                start_okx_futures_grid, full_sym, full_mode, float(min_px), float(max_px), int(grids), sz_usdt, lev, tp_px, sl_px, use_trail
             )
             if not ok:
                 return await query.message.reply_text(f"❌ **OKX từ chối mở Bot `{full_sym}`:**\n`{algo_res}`", parse_mode="Markdown")
@@ -443,11 +474,12 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
             kb_close = InlineKeyboardMarkup([[InlineKeyboardButton(f"🛑 Đóng Bot #{gid} trên OKX", callback_data=f"C|{gid}")]])
             orig_text = query.message.text or ""
-            if "🚀 ĐÃ MỞ BOT OKX" not in orig_text:
+            if "ĐÃ MỞ BOT OKX" not in orig_text:
                 await query.edit_message_text(
-                    text=orig_text + f"\n\n🚀 ĐÃ MỞ BOT OKX (ID #{gid} | algoId: {algo_res} | Vốn: {sz_usdt}$ {lev}x)",
+                    text=orig_text + f"\n\n✅ **ĐÃ MỞ BOT OKX** (ID `#{gid}` | algoId: `{algo_res}` | Vốn: `{sz_usdt}$` `{lev}x` | {mode_tag})",
                     reply_markup=kb_close
                 )
+
             try:
                 await tg_app.bot.pin_chat_message(chat_id=CHAT_ID, message_id=query.message.message_id, disable_notification=True)
             except Exception:
@@ -656,6 +688,7 @@ async def main():
 
     for cmd, fn in cmds:
         tg_app.add_handler(CommandHandler(cmd, fn))
+        tg_app.add_handler(CommandHandler("pnl", pnl_command))
     tg_app.add_handler(CallbackQueryHandler(button_callback))
 
     await tg_app.initialize(); await restore_from_pinned_message(); await sync_to_pinned_message()
@@ -670,6 +703,7 @@ async def main():
             ("list", "Xem danh sách mã đang theo dõi"),
             ("help", "Xem hướng dẫn sử dụng"),
             ("setentry", "Cập nhật giá vào thật (VD: /setentry 1 6.975)"),
+            ("pnl", "Thống kê lãi/lỗ Tuần-Tháng-Năm theo mã"),
         ])
     except Exception:
         pass
@@ -678,6 +712,10 @@ async def main():
     scheduler.add_job(scan_market_job, 'cron', hour=7, minute=3)
     scheduler.add_job(daily_health_check, 'cron', hour=7, minute=5)
     scheduler.add_job(daily_health_check, 'cron', minute='1,16,31,46', kwargs={"silent_ok": True})
+    scheduler.add_job(
+    lambda: asyncio.create_task(tg_app.bot.send_message(chat_id=GROUP_CHAT_ID, message_thread_id=PNL_TOPIC_ID, text=build_pnl_report(), parse_mode="Markdown")),
+    'cron', day_of_week='sun', hour=21, minute=0
+)
     scheduler.start()
     print("🚀 AI Bot Lưới Đa Khung + Backtest Engine đã sẵn sàng!")
     while True:

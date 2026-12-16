@@ -84,7 +84,8 @@ def _calc_contract_sz(meta: dict, sz_usdt: float, lev: str, ref_px: float) -> st
 
 def start_okx_futures_grid(
     inst_id: str, mode: str, min_px: float, max_px: float, grids: int,
-    sz_usdt: float = 100.0, lev: str = "2", tp_px: float = 0.0, sl_px: float = 0.0
+    sz_usdt: float = 100.0, lev: str = "2", tp_px: float = 0.0, sl_px: float = 0.0,
+    use_trailing: bool = False
 ) -> tuple:
     api_key = os.getenv("OKX_API_KEY", "").strip()
     demo_mode = os.getenv("OKX_DEMO_MODE", "0").strip()
@@ -135,14 +136,13 @@ def start_okx_futures_grid(
         "sz": str(round(float(sz_usdt), 2)),
         "stopType": "1"
     }
-    if direction == "long":
-        payload["moveUp"] = True
-    elif direction == "short":
-        payload["moveDown"] = True
-
+    if use_trailing:
+        if direction == "long":
+            payload["moveUp"] = True
+        elif direction == "short":
+            payload["moveDown"] = True
     if sl_px and float(sl_px) > 0:
         payload["slTriggerPx"] = _round_tick(float(sl_px), tick_sz)
-
     body_str = json.dumps(payload)
     try:
         res = requests.post(BASE_URL + path, headers=_sign_request("POST", path, body_str), data=body_str, timeout=10).json()
@@ -153,8 +153,6 @@ def start_okx_futures_grid(
     except Exception as e:
         return False, str(e)
     
-
-
 def stop_okx_futures_grid(inst_id: str, algo_id: str) -> tuple:
     api_key = os.getenv("OKX_API_KEY", "").strip()
     demo_mode = os.getenv("OKX_DEMO_MODE", "0").strip()
