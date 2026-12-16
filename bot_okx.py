@@ -89,12 +89,10 @@ async def send_to_topic(text: str, topic_id=None, reply_markup=None):
 async def sync_to_pinned_message():
     try:
         conn = sqlite3.connect(DB_FILE)
-        conn.execute("CREATE TABLE IF NOT EXISTS bot_meta (k TEXT PRIMARY KEY, v TEXT)")
         bots = conn.execute("SELECT id, symbol, mode, min_px, max_px, grids, created_at, entry_px FROM active_grids WHERE status = 'RUNNING'").fetchall()
-        row_meta = conn.execute("SELECT v FROM bot_meta WHERE k = 'summary_msg_id'").fetchone()
-        summary_msg_id = int(row_meta[0]) if row_meta and row_meta[0].isdigit() else None
+        conn.close()
 
-        lines = ["📌 <b>BẢNG THEO DÕI BOT LƯỚI OKX</b>\n"]
+        lines = ["📌 <b>BẢNG THEO DÕI BOT LƯỚI OKX (V3 + TSI)</b>\n"]
         raw_data = []
         if not bots:
             lines.append("📭 <i>Hiện chưa có bot nào đang mở.</i>")
@@ -103,41 +101,23 @@ async def sync_to_pinned_message():
                 sec, _ = get_sector_info(sym)
                 short_sym = sym.replace("-USDT-SWAP", "")
                 entry_str = f" | Giá vào: <code>{entry_px}</code>" if entry_px else ""
-                lines.append(f"🔹 <b>#{gid} • {short_sym}</b> ({sec})\n   └ {mode} | Biên: <code>{min_px}</code> ➔ <code>{max_px}</code> ({grids} lưới){entry_str}")
+                lines.append(
+                    f"🔹 <b>#{gid} • {short_sym}</b> ({sec})\n"
+                    f"   └ {mode} | Biên: <code>{min_px}</code> ➔ <code>{max_px}</code> ({grids} lưới){entry_str}"
+                )
                 raw_data.append({"id": gid, "s": sym, "m": mode, "mn": min_px, "mx": max_px, "g": grids, "t": created_at, "e": entry_px})
 
         encoded = base64.urlsafe_b64encode(json.dumps(raw_data, ensure_ascii=False).encode("utf-8")).decode("ascii")
-        lines.append(f'<a href="https://t.me_{encoded}">&#8203;</a>')
+        lines.append(f"\n<code>SYNC:{encoded}</code>")
         full_text = "\n".join(lines)
 
-        # Ưu tiên tìm tin nhắn ghim gốc ở General để tái sử dụng vĩnh viễn qua các lần deploy
-        if not summary_msg_id:
-            chat = await tg_app.bot.get_chat(CHAT_ID)
-            pinned = chat.pinned_message
-            if pinned and pinned.from_user and pinned.from_user.is_bot:
-                summary_msg_id = pinned.message_id
-                conn.execute("INSERT OR REPLACE INTO bot_meta (k, v) VALUES ('summary_msg_id', ?)", (str(summary_msg_id),))
-                conn.commit()
-
-        edited = False
-        if summary_msg_id:
-            try:
-                await tg_app.bot.edit_message_text(chat_id=CHAT_ID, message_id=summary_msg_id, text=full_text, parse_mode="HTML", disable_web_page_preview=True)
-                edited = True
-            except Exception as e:
-                if "not modified" in str(e).lower():
-                    edited = True
-
-        if not edited:
-            # Gửi ở General (message_thread_id=None) để API get_chat().pinned_message luôn đọc lại được sau khi Render restart
-            sent = await tg_app.bot.send_message(chat_id=CHAT_ID, text=full_text, parse_mode="HTML", disable_web_page_preview=True)
-            conn.execute("INSERT OR REPLACE INTO bot_meta (k, v) VALUES ('summary_msg_id', ?)", (str(sent.message_id),))
-            conn.commit()
-            try:
-                await tg_app.bot.pin_chat_message(chat_id=CHAT_ID, message_id=sent.message_id, disable_notification=True)
-            except Exception:
-                pass
-        conn.close()
+        chat = await tg_app.bot.get_chat(CHAT_ID)
+        pinned = chat.pinned_message
+        if pinned and pinned.from_user and pinned.from_user.is_bot and pinned.text and "BẢNG THEO DÕI BOT LƯỚI OKX" in pinned.text:
+            await tg_app.bot.edit_message_text(chat_id=CHAT_ID, message_id=pinned.message_id, text=full_text, parse_mode="HTML")
+        else:
+            sent = await tg_app.bot.send_message(chat_id=CHAT_ID, text=full_text, parse_mode="HTML")
+            await tg_app.bot.pin_chat_message(chat_id=CHAT_ID, message_id=sent.message_id, disable_notification=True)
     except Exception as e:
         print(f"Lỗi đồng bộ tin nhắn ghim: {e}", flush=True)
 
@@ -145,30 +125,20 @@ async def restore_from_pinned_message():
     try:
         chat = await tg_app.bot.get_chat(CHAT_ID)
         pinned = chat.pinned_message
-        if not pinned:
-            return
-        conn = sqlite3.connect(DB_FILE)
-        conn.execute("CREATE TABLE IF NOT EXISTS bot_meta (k TEXT PRIMARY KEY, v TEXT)")
-        if pinned.from_user and pinned.from_user.is_bot:
-            conn.execute("INSERT OR REPLACE INTO bot_meta (k, v) VALUES ('summary_msg_id', ?)", (str(pinned.message_id),))
-
-        encoded = ""
-        for ent in (pinned.entities or []):
-            url = getattr(ent, "url", None) or ""
-            if "SYNC_" in url:
-                encoded = url.split("SYNC_", 1)[1].strip()
-                break
-        if encoded:
+        if pinned and pinned.text and "SYNC:" in pinned.text:
+            encoded = pinned.text.split("SYNC:", 1)[1].strip().splitlines()[0].strip()
             items = json.loads(base64.urlsafe_b64decode(encoded.encode("ascii")).decode("utf-8"))
             if items:
+                conn = sqlite3.connect(DB_FILE)
                 conn.execute("DELETE FROM active_grids")
                 for it in items:
                     conn.execute("INSERT INTO active_grids (id, symbol, mode, min_px, max_px, grids, created_at, entry_px, status) VALUES (?,?,?,?,?,?,?,?,'RUNNING')",
                                  (it["id"], it["s"], it["m"], it["mn"], it["mx"], it["g"], it["t"], it.get("e", 0.0)))
+                conn.commit(); conn.close()
                 print(f"✅ Đã khôi phục {len(items)} bot đang chạy từ Tin nhắn Ghim!", flush=True)
-        conn.commit(); conn.close()
     except Exception as e:
         print(f"Lỗi khôi phục từ tin nhắn ghim: {e}", flush=True)
+
 
 
 class HealthHandler(BaseHTTPRequestHandler):
@@ -403,7 +373,6 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             entry_px = float(parts[6]) if len(parts) > 6 else 0.0
             full_sym = f"{short_sym}-USDT-SWAP"
             full_mode = {"T": "Trung tính (Neutral)", "L": "Long Grid", "S": "Short Grid"}.get(short_mode, "Trung tính (Neutral)")
-
             existing = c.execute("SELECT id FROM active_grids WHERE symbol = ? AND status = 'RUNNING'", (full_sym,)).fetchone()
             if existing:
                 gid = existing[0]
@@ -419,15 +388,26 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     text=orig_text + f"\n\n📌 ĐÃ LƯU THEO DÕI (ID #{gid} | Giá vào: {entry_px})",
                     reply_markup=kb_close
                 )
+            # 1. Ghim tin nhắn kèo ngay tại Topic Tín Hiệu
+            try:
+                await tg_app.bot.pin_chat_message(chat_id=CHAT_ID, message_id=query.message.message_id, disable_notification=True)
+            except Exception:
+                pass
             await sync_to_pinned_message()
+        
 
         elif data_str.startswith("C|"):
             gid = int(data_str.split("|")[1])
             c.execute("UPDATE active_grids SET status = 'CLOSED' WHERE id = ?", (gid,)); conn.commit()
             orig_text = query.message.text or ""
             if "🛑 ĐÃ ĐÓNG BOT" not in orig_text:
-                await query.edit_message_text(text=orig_text + f"\n\n🛑 ĐÃ ĐÓNG BOT #{gid}")
+                await query.edit_message_text(text=orig_text + f"\n\n🛑 ĐÃ ĐÓNG BOT #{gid} — Đã gỡ ghim.")
+            try:
+                await tg_app.bot.unpin_chat_message(chat_id=CHAT_ID, message_id=query.message.message_id)
+            except Exception:
+                pass
             await sync_to_pinned_message()
+
 
         elif data_str == "SCAN_NOW":
             await query.edit_message_text(text="⚡ Đang quét Đa khung toàn bộ danh sách (vui lòng chờ ~5 giây)...")
