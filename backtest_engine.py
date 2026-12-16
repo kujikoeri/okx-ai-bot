@@ -7,11 +7,13 @@ from indicators import calculate_indicators, evaluate_grid_signal
 
 OKX_BASE_URL = "https://okx.com"
 COLS = ["ts", "date", "open", "high", "low", "close", "vol"]
-INITIAL_CAPITAL = 100.0
+INITIAL_CAPITAL = 150.0        # Tổng vốn đầu tư nạp vào mỗi bot trên OKX
+OKX_GRID_RATIO = 2.0 / 3.0     # OKX dùng 2/3 (100$) chạy lưới, giữ 1/3 (50$) làm ký quỹ dự trữ
 MAX_CAPITAL_CAP = 2000.0
 
 def _fetch_hist_1d(inst_id: str, start_year: int = 2020) -> pd.DataFrame:
-    url = f"{OKX_BASE_URL}/api/v5/market/history-candles"
+    endpoint = "/api/v5/market/history-candles"
+    url = OKX_BASE_URL + endpoint
     rows, after_ts = [], ""
     start_ms = int(datetime(start_year, 1, 1).timestamp() * 1000)
 
@@ -73,24 +75,11 @@ def _simulate_compound(roi_list: list, ratio: float, cap_limit: float = MAX_CAPI
     mdd = round(((s_eq - s_eq.cummax()) / s_eq.cummax() * 100).min(), 1) if not s_eq.empty else 0.0
     return {"net": round((bot_cap - INITIAL_CAPITAL) + withdrawn, 2), "withdrawn": round(withdrawn, 2), "mdd": mdd}
 
-def run_telegram_backtest(raw_sym: str, cap_info: str = "100$ | Đòn bẩy 2.5x") -> str:
-    sym = raw_sym.upper().strip()
-    if not sym.endswith("-USDT-SWAP"):
-        sym = f"{sym}-USDT-SWAP"
-
-    m = re.search(r"(\d+(?:\.\d+)?)x", cap_info)
-    lev = float(m.group(1)) if m else 2.5
-
-    df_1d = _fetch_hist_1d(sym, 2020)
-    if len(df_1d) < 40:
-        return f"⚠️ Không đủ dữ liệu lịch sử trên OKX cho mã `{sym}`."
-
-    df_3d = _build_higher_tf(df_1d, "3D")
-    df_1w = _build_higher_tf(df_1d, "W-MON")
-
+def _run_strategy_pass(df_1d: pd.DataFrame, df_3d: pd.DataFrame, df_1w: pd.DataFrame, lev: float, use_trailing: bool) -> list:
     trades, in_pos, pos = [], False, {}
     valid_df = df_1d[df_1d["date"] >= "2021-01-01"]
     start_idx = max(35, int(valid_df.index[0])) if not valid_df.empty else 35
+    active_grid_cap = INITIAL_CAPITAL * OKX_GRID_RATIO  # 100$ thực chạy lưới trên tổng 150$ nạp
 
     for i in range(start_idx, len(df_1d)):
         row = df_1d.iloc[i]
@@ -111,7 +100,7 @@ def run_telegram_backtest(raw_sym: str, cap_info: str = "100$ | Đòn bẩy 2.5x
                 pos = {
                     "entry_date": cur_date, "mode": mode, "entry_px": cur_close,
                     "sl_px": sl_px, "min_px": min_px, "max_px": max_px,
-                    "grid_bonus": 0.0, "days": 0
+                    "band": max_px - min_px, "grid_bonus": 0.0, "days": 0, "trails": 0
                 }
         else:
             pos["days"] += 1
@@ -121,18 +110,31 @@ def run_telegram_backtest(raw_sym: str, cap_info: str = "100$ | Đòn bẩy 2.5x
                 if row["low"] <= pos["sl_px"]:
                     exit_reason, exit_px = "SL Cứng", pos["sl_px"]
                 elif row["high"] >= pos["max_px"]:
-                    exit_reason, exit_px = "Chạm đỉnh biên", pos["max_px"]
-                elif cur_close < data["ema25"] and data["mdi"] > data["pdi"]:
+                    if use_trailing:
+                        shift = row["high"] - pos["max_px"]
+                        pos["max_px"] = row["high"]
+                        pos["min_px"] += shift
+                        pos["sl_px"] = max(pos["sl_px"], row["high"] - 2.0 * data["atr"])
+                        pos["trails"] += 1
+                    else:
+                        exit_reason, exit_px = "Chạm đỉnh biên", pos["max_px"]
+                if not exit_reason and cur_close < data["ema25"] and data["mdi"] > data["pdi"]:
                     exit_reason = "Early Exit"
             else:
                 if row["high"] >= pos["sl_px"]:
                     exit_reason, exit_px = "SL Cứng", pos["sl_px"]
                 elif row["low"] <= pos["min_px"]:
-                    exit_reason, exit_px = "Chạm đáy biên", pos["min_px"]
-                elif cur_close > data["ema25"] and data["pdi"] > data["mdi"]:
+                    if use_trailing:
+                        shift = pos["min_px"] - row["low"]
+                        pos["min_px"] = row["low"]
+                        pos["max_px"] -= shift
+                        pos["sl_px"] = min(pos["sl_px"], row["low"] + 2.0 * data["atr"])
+                        pos["trails"] += 1
+                    else:
+                        exit_reason, exit_px = "Chạm đáy biên", pos["min_px"]
+                if not exit_reason and cur_close > data["ema25"] and data["pdi"] > data["mdi"]:
                     exit_reason = "Early Exit"
 
-            # Chỉ cộng lãi lưới nếu ngày đó không dính SL cứng (dao động thực trong biên)
             if exit_reason != "SL Cứng":
                 eff_high = min(row["high"], pos["max_px"])
                 eff_low = max(row["low"], pos["min_px"])
@@ -141,40 +143,74 @@ def run_telegram_backtest(raw_sym: str, cap_info: str = "100$ | Đòn bẩy 2.5x
 
             if exit_reason:
                 raw_pct = ((exit_px - pos["entry_px"]) / pos["entry_px"] * 100) if pos["mode"] == "Long Grid" else ((pos["entry_px"] - exit_px) / pos["entry_px"] * 100)
-                total_fee_pct = (0.15 + pos["days"] * 0.07) * lev
-                roi_pct = round(raw_pct * lev * 0.65 + pos["grid_bonus"] - total_fee_pct, 2)
-                fixed_usd = round(INITIAL_CAPITAL * roi_pct / 100.0, 2)
+                total_fee_pct = (0.15 + pos["days"] * 0.07 + pos["trails"] * 0.05) * lev
+                grid_roi_pct = raw_pct * lev * 0.65 + pos["grid_bonus"] - total_fee_pct
+                fixed_usd = round(active_grid_cap * grid_roi_pct / 100.0, 2)
+                roi_pct = round((fixed_usd / INITIAL_CAPITAL) * 100.0, 2)
                 trades.append({
                     "yr": cur_date[:4], "open": pos["entry_date"][5:], "close": cur_date[5:],
-                    "days": pos["days"], "side": "LONG" if pos["mode"] == "Long Grid" else "SHORT",
+                    "days": pos["days"], "trails": pos["trails"],
+                    "side": "LONG" if pos["mode"] == "Long Grid" else "SHORT",
                     "roi": roi_pct, "pnl": fixed_usd
                 })
                 in_pos = False
+    return trades
+def run_telegram_backtest(raw_sym: str, cap_info: str = "150$ | Đòn bẩy 2.5x") -> str:
+    sym = raw_sym.upper().strip()
+    if not sym.endswith("-USDT-SWAP"):
+        sym = f"{sym}-USDT-SWAP"
 
-    if not trades:
+    m = re.search(r"(\d+(?:\.\d+)?)x", cap_info)
+    lev = float(m.group(1)) if m else 2.5
+
+    df_1d = _fetch_hist_1d(sym, 2020)
+    if len(df_1d) < 40:
+        return f"⚠️ Không đủ dữ liệu lịch sử trên OKX cho mã `{sym}`."
+
+    df_3d = _build_higher_tf(df_1d, "3D")
+    df_1w = _build_higher_tf(df_1d, "W-MON")
+
+    trades_fixed = _run_strategy_pass(df_1d, df_3d, df_1w, lev, use_trailing=False)
+    trades_trail = _run_strategy_pass(df_1d, df_3d, df_1w, lev, use_trailing=True)
+
+    if not trades_trail:
         return f"📭 Không có lệnh nào khớp chuẩn Song kiếm TSI + MACD cho `{sym}`."
 
-    df = pd.DataFrame(trades)
-    tot_fixed = round(df["pnl"].sum(), 2)
-    wr = round((df["roi"] > 0).mean() * 100, 1)
-    roi_list = df["roi"].tolist()
-    c25 = _simulate_compound(roi_list, 0.25)
-    c50 = _simulate_compound(roi_list, 0.50)
+    df_f = pd.DataFrame(trades_fixed)
+    df_t = pd.DataFrame(trades_trail)
+
+    net_f = round(df_f["pnl"].sum(), 2)
+    wr_f = round((df_f["roi"] > 0).mean() * 100, 1)
+
+    net_t = round(df_t["pnl"].sum(), 2)
+    wr_t = round((df_t["roi"] > 0).mean() * 100, 1)
+    tot_trails = int(df_t["trails"].sum())
+
+    c25 = _simulate_compound(df_t["roi"].tolist(), 0.25)
+    c50 = _simulate_compound(df_t["roi"].tolist(), 0.50)
+
+    winner_tag = "🚀 **Trailing Dời biên thắng**" if net_t > net_f else "🛡️ **Chốt cứng tại biên thắng**"
+    tot_cap_int = int(INITIAL_CAPITAL)
+    grid_cap_int = int(INITIAL_CAPITAL * OKX_GRID_RATIO)
+    res_cap_int = tot_cap_int - grid_cap_int
 
     lines = [
-        f"📊 **BACKTEST SONG KIẾM (Đã trừ phí & Funding): {sym}**",
-        f"• Vốn gốc: `100$` | Đòn bẩy: `{lev}x` | Tổng: **{len(df)} lệnh** (Win: **{wr}%**)\n",
-        "💰 **So sánh Quản lý vốn (Trần 2,000$/bot):**",
-        f"  1️⃣ Cố định `100$` (Rút 100%): **{tot_fixed:+,.2f}$**",
-        f"  2️⃣ Lãi kép `25%` (Rút 75%): **{c25['net']:+,.2f}$** *(Rút ví `{c25['withdrawn']:,.0f}$` | DD `{c25['mdd']}%`)*",
-        f"  3️⃣ Lãi kép `50%` (Rút 50%): **{c50['net']:+,.2f}$** *(Rút ví `{c50['withdrawn']:,.0f}$` | DD `{c50['mdd']}%`)*\n",
-        "📅 **Hiệu suất từng năm (Vốn cố định 100$):**"
+        f"📊 **BACKTEST CHUẨN VỐN OKX: {sym}**",
+        f"• Tổng nạp: `{tot_cap_int}$` (`{grid_cap_int}$` chạy lưới + `{res_cap_int}$` dự trữ) | `{lev}x` | {winner_tag}\n",
+        f"⚖️ **1. Chốt biên vs. Dời biên (Vốn cố định {tot_cap_int}$):**",
+        f"  ▪ Chốt cứng tại biên: **{net_f:+,.2f}$** ({len(df_f)} lệnh | Win `{wr_f}%`)",
+        f"  ▪ Trailing Dời biên: **{net_t:+,.2f}$** ({len(df_t)} lệnh | Win `{wr_t}%` | Dời `{tot_trails}` lần)\n",
+        "💰 **2. Lãi kép cho chế độ Trailing (Trần 2,000$/bot):**",
+        f"  ▪ Tái đầu tư `25%`: **{c25['net']:+,.2f}$** *(Rút ví `{c25['withdrawn']:,.0f}$` | DD `{c25['mdd']}%`)*",
+        f"  ▪ Tái đầu tư `50%`: **{c50['net']:+,.2f}$** *(Rút ví `{c50['withdrawn']:,.0f}$` | DD `{c50['mdd']}%`)*\n",
+        f"📅 **Hiệu suất từng năm (Trailing — Nạp {tot_cap_int}$ / Lưới {grid_cap_int}$):**"
     ]
-    for yr, grp in df.groupby("yr"):
+    for yr, grp in df_t.groupby("yr"):
         lines.append(f"  - `{yr}`: **{grp['pnl'].sum():+.2f}$** ({len(grp)} lệnh)")
 
-    lines.append("\n🕒 **5 lệnh gần nhất (Vốn 100$):**")
-    for _, r in df.tail(5).iterrows():
+    lines.append(f"\n🕒 **5 lệnh Trailing gần nhất (Lưới {grid_cap_int}$):**")
+    for _, r in df_t.tail(5).iterrows():
         icon = "🟢" if r["pnl"] >= 0 else "🔴"
-        lines.append(f"  {icon} `{r['open']}→{r['close']}` ({r['days']}d) | {r['side']} | **{r['pnl']:+.2f}$**")
+        tr_txt = f" | Dời {r['trails']}x" if r["trails"] > 0 else ""
+        lines.append(f"  {icon} `{r['open']}→{r['close']}` ({r['days']}d{tr_txt}) | {r['side']} | **{r['pnl']:+.2f}$**")
     return "\n".join(lines)
