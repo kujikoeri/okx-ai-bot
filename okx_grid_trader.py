@@ -12,7 +12,7 @@ OKX_API_KEY = os.getenv("OKX_API_KEY", "").strip()
 OKX_SECRET_KEY = os.getenv("OKX_SECRET_KEY", "").strip()
 OKX_PASSPHRASE = os.getenv("OKX_PASSPHRASE", "").strip()
 OKX_DEMO_MODE = os.getenv("OKX_DEMO_MODE", "0").strip()
-BASE_URL = "https://okx.com"
+BASE_URL = "https://www.okx.com"
 
 def _sign_request(method: str, request_path: str, body_str: str = "") -> dict:
     api_key = os.getenv("OKX_API_KEY", "").strip()
