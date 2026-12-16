@@ -8,16 +8,16 @@ import hashlib
 import requests
 from datetime import datetime, timezone
 
-OKX_API_KEY = os.getenv("OKX_API_KEY", "5698f181-2d74-4e6e-997a-c227e18e5423")
-OKX_SECRET_KEY = os.getenv("OKX_SECRET_KEY", "F53542B44C7F1F81E1B797E88E35E3C8")
-OKX_PASSPHRASE = os.getenv("OKX_PASSPHRASE", "Giang_boy3317@#$")
-OKX_DEMO_MODE = os.getenv("OKX_DEMO_MODE", "1")  # "1" = Demo Trading, "0" = Tài khoản thật
+OKX_API_KEY = os.getenv("OKX_API_KEY", "5698f181-2d74-4e6e-997a-c227e18e5423").strip()
+OKX_SECRET_KEY = os.getenv("OKX_SECRET_KEY", "F53542B44C7F1F81E1B797E88E35E3C8").strip()
+OKX_PASSPHRASE = os.getenv("OKX_PASSPHRASE", "Giang_boy3317@#$").strip()
+OKX_DEMO_MODE = os.getenv("OKX_DEMO_MODE", "1").strip()
 BASE_URL = "https://okx.com"
 
 def _sign_request(method: str, request_path: str, body_str: str = "") -> dict:
-    api_key = os.getenv("OKX_API_KEY", "").strip()
-    secret_key = os.getenv("OKX_SECRET_KEY", "").strip()
-    passphrase = os.getenv("OKX_PASSPHRASE", "").strip()
+    api_key = os.getenv("OKX_API_KEY", "5698f181-2d74-4e6e-997a-c227e18e5423").strip()
+    secret_key = os.getenv("OKX_SECRET_KEY", "F53542B44C7F1F81E1B797E88E35E3C8").strip()
+    passphrase = os.getenv("OKX_PASSPHRASE", "Giang_boy3317@#$").strip()
     demo_mode = os.getenv("OKX_DEMO_MODE", "1").strip()
 
     ts = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
