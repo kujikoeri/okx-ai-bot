@@ -553,7 +553,9 @@ async def daily_health_check(summary_chat_id=None, summary_thread_id=None):
     )
     if summary_chat_id:
         await tg_app.bot.send_message(chat_id=summary_chat_id, message_thread_id=summary_thread_id, text=summary_text, parse_mode="Markdown")
-    await send_to_topic(summary_text, topic_id=THREAD_REPORT)
+    # Chỉ gửi bản sao vào Topic Báo Cáo nếu người dùng gõ /report từ Topic khác (hoặc khi chạy tự động lúc 07:05)
+    if str(summary_thread_id) != str(THREAD_REPORT):
+        await send_to_topic(summary_text, topic_id=THREAD_REPORT)
 
 async def main():
     keep_alive()
