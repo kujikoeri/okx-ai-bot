@@ -14,6 +14,8 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from indicators import fetch_okx_data, calculate_indicators, evaluate_grid_signal
 from okx_favorites import get_okx_favorites, add_favorites, remove_favorites
 from backtest_engine import run_telegram_backtest
+from okx_grid_trader import start_okx_futures_grid, stop_okx_futures_grid, parse_lev_and_cap
+
 
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
 CHAT_ID = os.environ.get("CHAT_ID", "")
@@ -89,7 +91,7 @@ async def send_to_topic(text: str, topic_id=None, reply_markup=None):
 async def sync_to_pinned_message():
     try:
         conn = sqlite3.connect(DB_FILE)
-        bots = conn.execute("SELECT id, symbol, mode, min_px, max_px, grids, created_at, entry_px FROM active_grids WHERE status = 'RUNNING'").fetchall()
+        bots = conn.execute("SELECT id, symbol, mode, min_px, max_px, grids, created_at, entry_px, algo_id FROM active_grids WHERE status = 'RUNNING'").fetchall()
         conn.close()
 
         lines = ["📌 <b>BẢNG THEO DÕI BOT LƯỚI OKX (V3 + TSI)</b>\n"]
@@ -97,15 +99,16 @@ async def sync_to_pinned_message():
         if not bots:
             lines.append("📭 <i>Hiện chưa có bot nào đang mở.</i>")
         else:
-            for gid, sym, mode, min_px, max_px, grids, created_at, entry_px in bots:
+            for gid, sym, mode, min_px, max_px, grids, created_at, entry_px, algo_id in bots:
                 sec, _ = get_sector_info(sym)
                 short_sym = sym.replace("-USDT-SWAP", "")
                 entry_str = f" | Giá vào: <code>{entry_px}</code>" if entry_px else ""
+                aid_str = f" | OKX: <code>{algo_id}</code>" if algo_id else ""
                 lines.append(
                     f"🔹 <b>#{gid} • {short_sym}</b> ({sec})\n"
-                    f"   └ {mode} | Biên: <code>{min_px}</code> ➔ <code>{max_px}</code> ({grids} lưới){entry_str}"
+                    f"   └ {mode} | Biên: <code>{min_px}</code> ➔ <code>{max_px}</code> ({grids} lưới){entry_str}{aid_str}"
                 )
-                raw_data.append({"id": gid, "s": sym, "m": mode, "mn": min_px, "mx": max_px, "g": grids, "t": created_at, "e": entry_px})
+                raw_data.append({"id": gid, "s": sym, "m": mode, "mn": min_px, "mx": max_px, "g": grids, "t": created_at, "e": entry_px, "aid": algo_id or ""})
 
         encoded = base64.urlsafe_b64encode(json.dumps(raw_data, ensure_ascii=False).encode("utf-8")).decode("ascii")
         lines.append(f"\n<code>SYNC:{encoded}</code>")
@@ -132,13 +135,12 @@ async def restore_from_pinned_message():
                 conn = sqlite3.connect(DB_FILE)
                 conn.execute("DELETE FROM active_grids")
                 for it in items:
-                    conn.execute("INSERT INTO active_grids (id, symbol, mode, min_px, max_px, grids, created_at, entry_px, status) VALUES (?,?,?,?,?,?,?,?,'RUNNING')",
-                                 (it["id"], it["s"], it["m"], it["mn"], it["mx"], it["g"], it["t"], it.get("e", 0.0)))
+                    conn.execute("INSERT INTO active_grids (id, symbol, mode, min_px, max_px, grids, created_at, entry_px, status, algo_id) VALUES (?,?,?,?,?,?,?,?,'RUNNING',?)",
+                                 (it["id"], it["s"], it["m"], it["mn"], it["mx"], it["g"], it["t"], it.get("e", 0.0), it.get("aid", "")))
                 conn.commit(); conn.close()
                 print(f"✅ Đã khôi phục {len(items)} bot đang chạy từ Tin nhắn Ghim!", flush=True)
     except Exception as e:
         print(f"Lỗi khôi phục từ tin nhắn ghim: {e}", flush=True)
-
 
 
 class HealthHandler(BaseHTTPRequestHandler):
@@ -155,11 +157,15 @@ def keep_alive():
 
 def init_db():
     conn = sqlite3.connect(DB_FILE)
-    conn.execute('''CREATE TABLE IF NOT EXISTS active_grids (
+    conn.execute("""CREATE TABLE IF NOT EXISTS active_grids (
                     id INTEGER PRIMARY KEY AUTOINCREMENT, symbol TEXT, mode TEXT,
-                    min_px REAL, max_px REAL, grids INTEGER, created_at TEXT, entry_px REAL, status TEXT)''')
+                    min_px REAL, max_px REAL, grids INTEGER, created_at TEXT, entry_px REAL, status TEXT, algo_id TEXT DEFAULT '')""")
     try:
         conn.execute("ALTER TABLE active_grids ADD COLUMN entry_px REAL DEFAULT 0.0")
+    except Exception:
+        pass
+    try:
+        conn.execute("ALTER TABLE active_grids ADD COLUMN algo_id TEXT DEFAULT ''")
     except Exception:
         pass
     conn.commit(); conn.close()
@@ -373,35 +379,52 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             entry_px = float(parts[6]) if len(parts) > 6 else 0.0
             full_sym = f"{short_sym}-USDT-SWAP"
             full_mode = {"T": "Trung tính (Neutral)", "L": "Long Grid", "S": "Short Grid"}.get(short_mode, "Trung tính (Neutral)")
+
             existing = c.execute("SELECT id FROM active_grids WHERE symbol = ? AND status = 'RUNNING'", (full_sym,)).fetchone()
             if existing:
-                gid = existing[0]
-            else:
-                c.execute("INSERT INTO active_grids (symbol, mode, min_px, max_px, grids, created_at, entry_px, status) VALUES (?,?,?,?,?,?,?,'RUNNING')",
-                          (full_sym, full_mode, float(min_px), float(max_px), int(grids), datetime.now().strftime("%Y-%m-%d %H:%M"), entry_px))
-                gid = c.lastrowid; conn.commit()
+                return await query.message.reply_text(f"⚠️ Cặp `{full_sym}` đã có Bot `#{existing[0]}` đang chạy rồi!", parse_mode="Markdown")
 
-            kb_close = InlineKeyboardMarkup([[InlineKeyboardButton(f"🛑 Đã đóng Bot #{gid} trên OKX", callback_data=f"C|{gid}")]])
+            # 1. Gửi lệnh mở Bot Lưới sang OKX Demo Trading
+            _, cap_info = get_sector_info(full_sym)
+            sz_usdt, lev = parse_lev_and_cap(cap_info)
+            ok, algo_res = await asyncio.to_thread(
+                start_okx_futures_grid, full_sym, full_mode, float(min_px), float(max_px), int(grids), sz_usdt, lev
+            )
+            if not ok:
+                return await query.message.reply_text(f"❌ **OKX Demo từ chối mở Bot `{full_sym}`:**\n`{algo_res}`", parse_mode="Markdown")
+
+            # 2. Lưu vào SQLite kèm mã algo_id thật từ OKX
+            c.execute(
+                "INSERT INTO active_grids (symbol, mode, min_px, max_px, grids, created_at, entry_px, status, algo_id) VALUES (?,?,?,?,?,?,?,'RUNNING',?)",
+                (full_sym, full_mode, float(min_px), float(max_px), int(grids), datetime.now().strftime("%Y-%m-%d %H:%M"), entry_px, algo_res)
+            )
+            gid = c.lastrowid; conn.commit()
+
+            kb_close = InlineKeyboardMarkup([[InlineKeyboardButton(f"🛑 Đóng Bot #{gid} trên OKX", callback_data=f"C|{gid}")]])
             orig_text = query.message.text or ""
-            if "📌 ĐÃ LƯU THEO DÕI" not in orig_text:
+            if "🚀 ĐÃ MỞ BOT OKX" not in orig_text:
                 await query.edit_message_text(
-                    text=orig_text + f"\n\n📌 ĐÃ LƯU THEO DÕI (ID #{gid} | Giá vào: {entry_px})",
+                    text=orig_text + f"\n\n🚀 ĐÃ MỞ BOT OKX (ID #{gid} | algoId: {algo_res} | Vốn: {sz_usdt}$ {lev}x)",
                     reply_markup=kb_close
                 )
-            # 1. Ghim tin nhắn kèo ngay tại Topic Tín Hiệu
             try:
                 await tg_app.bot.pin_chat_message(chat_id=CHAT_ID, message_id=query.message.message_id, disable_notification=True)
             except Exception:
                 pass
             await sync_to_pinned_message()
-        
 
         elif data_str.startswith("C|"):
             gid = int(data_str.split("|")[1])
+            row = c.execute("SELECT symbol, algo_id FROM active_grids WHERE id = ?", (gid,)).fetchone()
+            if row and row[1]:
+                ok, stop_msg = await asyncio.to_thread(stop_okx_futures_grid, row[0], row[1])
+                if not ok:
+                    await query.message.reply_text(f"⚠️ Lỗi khi đóng bot trên OKX: `{stop_msg}`", parse_mode="Markdown")
+
             c.execute("UPDATE active_grids SET status = 'CLOSED' WHERE id = ?", (gid,)); conn.commit()
             orig_text = query.message.text or ""
             if "🛑 ĐÃ ĐÓNG BOT" not in orig_text:
-                await query.edit_message_text(text=orig_text + f"\n\n🛑 ĐÃ ĐÓNG BOT #{gid} — Đã gỡ ghim.")
+                await query.edit_message_text(text=orig_text + f"\n\n🛑 ĐÃ ĐÓNG BOT #{gid} TRÊN OKX — Đã gỡ ghim.")
             try:
                 await tg_app.bot.unpin_chat_message(chat_id=CHAT_ID, message_id=query.message.message_id)
             except Exception:
@@ -484,7 +507,7 @@ async def report_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def daily_health_check(summary_chat_id=None, summary_thread_id=None):
     conn = sqlite3.connect(DB_FILE)
-    bots = conn.execute("SELECT id, symbol, mode, min_px, max_px, entry_px, created_at FROM active_grids WHERE status = 'RUNNING'").fetchall()
+    bots = conn.execute("SELECT id, symbol, mode, min_px, max_px, entry_px, created_at, algo_id FROM active_grids WHERE status = 'RUNNING'").fetchall()
     conn.close()
     if not bots:
         return
@@ -493,7 +516,7 @@ async def daily_health_check(summary_chat_id=None, summary_thread_id=None):
     total_pnl_usd = 0.0
     summary_rows = []
 
-    for gid, sym, mode, min_px, max_px, entry_px, created_at in bots:
+    for gid, sym, mode, min_px, max_px, entry_px, created_at, algo_id in bots:
         try:
             raw_1d = await asyncio.to_thread(fetch_okx_data, sym, TIMEFRAME)
             data = calculate_indicators(raw_1d)
@@ -519,6 +542,28 @@ async def daily_health_check(summary_chat_id=None, summary_thread_id=None):
                 warns.append(f"⚠️ SÓNG MẠNH (ADX 1D = {data['adx']}): Cân nhắc đóng Bot Neutral!"); is_danger = True
             if data["d1"]["adx"] > 40 and data["d1"]["adx"] < data["d1"]["prev_adx"]:
                 warns.append(f"💰 CHỐT LỜI LƯỚI: ADX đạt đỉnh ({data['adx']}) và đang quay đầu giảm!")
+            is_tp = False
+            if mode == "Long Grid" and live_px >= max_px:
+                warns.append(f"🎯 CHẠM ĐỈNH BIÊN CHỐT LỜI (`{max_px}`): Đạt mục tiêu lợi nhuận!"); is_tp = True
+            elif mode == "Short Grid" and live_px <= min_px:
+                warns.append(f"🎯 CHẠM ĐÁY BIÊN CHỐT LỜI (`{min_px}`): Đạt mục tiêu lợi nhuận!"); is_tp = True
+
+            if entry_px and entry_px > 0:
+                sl_long = _fmt_px(entry_px - 2.0 * data["atr"])
+                sl_short = _fmt_px(entry_px + 2.0 * data["atr"])
+                if mode == "Long Grid" and live_px <= sl_long:
+                    warns.append(f"💥 CHẠM SL CỨNG (`{sl_long}`): Cắt lỗ bảo vệ vốn!"); is_danger = True
+                elif mode == "Short Grid" and live_px >= sl_short:
+                    warns.append(f"💥 CHẠM SL CỨNG (`{sl_short}`): Cắt lỗ bảo vệ vốn!"); is_danger = True
+
+            if (is_danger or is_tp) and algo_id:
+                ok_stop, stop_note = await asyncio.to_thread(stop_okx_futures_grid, sym, algo_id)
+                if ok_stop:
+                    c_upd = sqlite3.connect(DB_FILE)
+                    c_upd.execute("UPDATE active_grids SET status = 'CLOSED' WHERE id = ?", (gid,))
+                    c_upd.commit(); c_upd.close()
+                    await sync_to_pinned_message()
+                    warns.append(f"🤖 TỰ ĐỘNG ĐÓNG BOT TRÊN OKX (`{algo_id}`): {stop_note}")
 
             target_topic = THREAD_ALERT if is_danger else THREAD_REPORT
             header = "‼️ **CẢNH BÁO RỦI RO / ĐÓNG BOT KHẨN**" if is_danger else "📊 **BÁO CÁO QUẢN LÝ BOT LƯỚI**"
