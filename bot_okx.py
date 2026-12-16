@@ -434,12 +434,13 @@ def calc_pnl_numbers(sym: str, mode: str, entry_px: float, cur_px: float, atr: f
         raw_pct = -abs(cur_px - entry_px) / entry_px * 50
 
     try:
-        days_open = max(1, (datetime.now() - datetime.strptime(created_at, "%Y-%m-%d %H:%M")).days + 1)
+        hours_open = max(0.0, (datetime.now() - datetime.strptime(created_at, "%Y-%m-%d %H:%M")).total_seconds() / 3600.0)
+        days_open = hours_open / 24.0
     except Exception:
-        days_open = 1
+        days_open = 0.0
 
-    grid_profit_pct = round(days_open * (atr / entry_px * 100) * 0.25 * (lev / 2.0), 2)
-    pos_pnl_pct = round(raw_pct * lev * 0.65, 1)
+    grid_profit_pct = round(days_open * (atr / entry_px * 100) * 0.12 * (lev / 2.0), 2)
+    pos_pnl_pct = round(raw_pct * lev * 0.55, 2)
     total_pnl_pct = round(pos_pnl_pct + grid_profit_pct, 2)
     total_pnl_usd = round(capital * total_pnl_pct / 100, 2)
     return total_pnl_usd, total_pnl_pct, lev, pos_pnl_pct, grid_profit_pct
@@ -451,6 +452,25 @@ def estimate_grid_pnl(sym: str, mode: str, entry_px: float, cur_px: float, atr: 
     sign = "+" if usd >= 0 else ""
     icon = "🟢" if usd >= 0 else "🔴"
     return f"{icon} **{sign}{usd}$ ({sign}{pct}%)** *(Đòn bẩy {lev}x | Vị thế: {pos_pct}% | Lưới: +{grid_pct}%)*"
+
+async def setentry_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not context.args or len(context.args) < 2:
+        return await update.message.reply_text("⚠️ Cú pháp: `/setentry <ID> <GIÁ_VÀO>`\nVí dụ: `/setentry 1 6.975`", parse_mode="Markdown")
+    try:
+        gid = int(context.args[0].replace("#", ""))
+        new_px = float(context.args[1].replace(",", "."))
+        conn = sqlite3.connect(DB_FILE)
+        row = conn.execute("SELECT symbol FROM active_grids WHERE id = ?", (gid,)).fetchone()
+        if not row:
+            conn.close()
+            return await update.message.reply_text(f"⚠️ Không tìm thấy Bot `#{gid}`.", parse_mode="Markdown")
+        conn.execute("UPDATE active_grids SET entry_px = ? WHERE id = ?", (new_px, gid))
+        conn.commit()
+        conn.close()
+        await sync_to_pinned_message()
+        await update.message.reply_text(f"✅ Đã cập nhật giá vào Bot **#{gid} (`{row[0]}`)** thành **`{new_px}`** và đồng bộ Tin nhắn Ghim!", parse_mode="Markdown")
+    except ValueError:
+        await update.message.reply_text("⚠️ ID phải là số nguyên và Giá vào phải là số (VD: `/setentry 1 6.975`).", parse_mode="Markdown")
 
 async def report_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     conn = sqlite3.connect(DB_FILE)
@@ -539,9 +559,11 @@ async def main():
     keep_alive()
     cmds = [
         ("start", start_command), ("help", help_command), ("status", status_command),
-        ("report", report_command), ("grid", grid_command), ("list", list_symbols_command),
-        ("add", add_symbol_command), ("remove", remove_symbol_command), ("id", id_command)
+        ("report", report_command), ("setentry", setentry_command), ("grid", grid_command),
+        ("list", list_symbols_command), ("add", add_symbol_command),
+        ("remove", remove_symbol_command), ("id", id_command)
     ]
+
     for cmd, fn in cmds:
         tg_app.add_handler(CommandHandler(cmd, fn))
     tg_app.add_handler(CallbackQueryHandler(button_callback))
@@ -556,6 +578,7 @@ async def main():
             ("remove", "Xóa bớt mã (VD: /remove TSLA META)"),
             ("list", "Xem danh sách mã đang theo dõi"),
             ("help", "Xem hướng dẫn sử dụng")
+            ("setentry", "Cập nhật giá vào thật (VD: /setentry 1 6.975)"),
         ])
     except Exception:
         pass
