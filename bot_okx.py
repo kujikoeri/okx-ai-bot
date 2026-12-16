@@ -625,7 +625,7 @@ async def main():
             ("add", "Thêm nhiều mã (VD: /add NVDA XAU)"),
             ("remove", "Xóa bớt mã (VD: /remove TSLA META)"),
             ("list", "Xem danh sách mã đang theo dõi"),
-            ("help", "Xem hướng dẫn sử dụng")
+            ("help", "Xem hướng dẫn sử dụng"),
             ("setentry", "Cập nhật giá vào thật (VD: /setentry 1 6.975)"),
         ])
     except Exception:
