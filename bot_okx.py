@@ -562,8 +562,8 @@ async def main():
     cmds = [
         ("start", start_command), ("help", help_command), ("status", status_command),
         ("report", report_command), ("setentry", setentry_command), ("grid", grid_command),
-        ("list", list_symbols_command), ("add", add_symbol_command),
-        ("remove", remove_symbol_command), ("id", id_command)
+        ("backtest", backtest_command), ("list", list_symbols_command),
+        ("add", add_symbol_command), ("remove", remove_symbol_command), ("id", id_command)
     ]
 
     for cmd, fn in cmds:
@@ -576,6 +576,7 @@ async def main():
             ("report", "Báo cáo lãi/lỗ & sức khỏe toàn bộ bot ngay"),
             ("status", "Kiểm tra danh sách bot đang chạy & Quét Top 5"),
             ("grid", "Phân tích Đa khung + TSI 1 mã (VD: /grid BTC)"),
+            ("backtest", "Kiểm chứng lịch sử 2021-2026 trên OKX (VD: /backtest XAU)"),
             ("add", "Thêm nhiều mã (VD: /add NVDA XAU)"),
             ("remove", "Xóa bớt mã (VD: /remove TSLA META)"),
             ("list", "Xem danh sách mã đang theo dõi"),
