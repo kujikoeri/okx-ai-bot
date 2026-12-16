@@ -7,10 +7,10 @@ import hashlib
 import requests
 from datetime import datetime, timezone
 
-OKX_API_KEY = os.getenv("OKX_API_KEY", "9253e30d-6a42-4617-a901-a01912d4b13f")
-OKX_SECRET_KEY = os.getenv("OKX_SECRET_KEY", "9DFDD95060C2CB42C94DF54F365CD87F")
-OKX_PASSPHRASE = os.getenv("OKX_PASSPHRASE", "Giang_boy3317@#$")
-OKX_DEMO_MODE = os.getenv("OKX_DEMO_MODE", "1")  # "1" = Demo Trading, "0" = Tài khoản thật
+OKX_API_KEY = os.getenv("OKX_API_KEY", "").strip()
+OKX_SECRET_KEY = os.getenv("OKX_SECRET_KEY", "").strip()
+OKX_PASSPHRASE = os.getenv("OKX_PASSPHRASE", "").strip()
+OKX_DEMO_MODE = os.getenv("OKX_DEMO_MODE", "1").strip()
 BASE_URL = "https://okx.com"
 
 def _sign_request(method: str, request_path: str, body_str: str = "") -> dict:
@@ -29,6 +29,17 @@ def _sign_request(method: str, request_path: str, body_str: str = "") -> dict:
         headers["x-simulated-trading"] = "1"
     return headers
 
+def _extract_okx_error(res: dict) -> str:
+    code = res.get("code", "")
+    msg = res.get("msg", "")
+    data_list = res.get("data") or []
+    if isinstance(data_list, list) and len(data_list) > 0 and isinstance(data_list[0], dict):
+        s_code = data_list[0].get("sCode", "")
+        s_msg = data_list[0].get("sMsg", "")
+        if s_msg:
+            return f"[{s_code or code}] {s_msg}"
+    return f"[{code}] {msg or 'OKX không trả về chi tiết lỗi'}"
+
 def parse_lev_and_cap(cap_info: str) -> tuple:
     m_cap = re.search(r"(\d+(?:\.\d+)?)\$", cap_info)
     m_lev = re.search(r"(\d+(?:\.\d+)?)x", cap_info)
@@ -45,7 +56,10 @@ def start_okx_futures_grid(inst_id: str, mode: str, min_px: float, max_px: float
     # 1. Cài đặt đòn bẩy Isolated trước khi tạo bot
     lev_path = "/api/v5/account/set-leverage"
     lev_body = json.dumps({"instId": inst_id, "lever": str(lev), "mgnMode": "isolated"})
-    requests.post(BASE_URL + lev_path, headers=_sign_request("POST", lev_path, lev_body), data=lev_body, timeout=8)
+    try:
+        requests.post(BASE_URL + lev_path, headers=_sign_request("POST", lev_path, lev_body), data=lev_body, timeout=8)
+    except Exception:
+        pass
 
     # 2. Gửi lệnh khởi tạo Bot Lưới Futures
     path = "/api/v5/tradingBot/grid/order-algo"
@@ -65,10 +79,10 @@ def start_okx_futures_grid(inst_id: str, mode: str, min_px: float, max_px: float
     body_str = json.dumps(payload)
     try:
         res = requests.post(BASE_URL + path, headers=_sign_request("POST", path, body_str), data=body_str, timeout=10).json()
-        if res.get("code") == "0" and res.get("data"):
-            return True, str(res["data"][0]["algoId"])
-        err = res.get("data", [{}])[0].get("sMsg") or res.get("msg", "Lỗi tạo bot trên OKX")
-        return False, err
+        data_list = res.get("data") or []
+        if res.get("code") == "0" and len(data_list) > 0 and data_list[0].get("algoId"):
+            return True, str(data_list[0]["algoId"])
+        return False, _extract_okx_error(res)
     except Exception as e:
         return False, str(e)
 
@@ -82,7 +96,6 @@ def stop_okx_futures_grid(inst_id: str, algo_id: str) -> tuple:
         res = requests.post(BASE_URL + path, headers=_sign_request("POST", path, body_str), data=body_str, timeout=10).json()
         if res.get("code") == "0":
             return True, "Đã dừng bot & đóng toàn bộ vị thế trên OKX"
-        err = res.get("data", [{}])[0].get("sMsg") or res.get("msg", "Lỗi dừng bot trên OKX")
-        return False, err
+        return False, _extract_okx_error(res)
     except Exception as e:
         return False, str(e)
