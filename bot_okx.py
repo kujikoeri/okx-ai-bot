@@ -310,6 +310,16 @@ def get_running_symbols() -> set:
         return {r[0] for r in rows}
     except Exception:
         return set()
+    
+def get_live_price(inst_id: str, fallback_px: float = 0.0) -> float:
+    try:
+        res = requests.get(f"https://okx.com/api/v5/market/ticker?instId={inst_id}", timeout=5).json()
+        data = res.get("data") or []
+        if data and data[0].get("last"):
+            return float(data[0]["last"])
+    except Exception:
+        pass
+    return fallback_px
 
 async def analyze_one_symbol(sym: str, sem: asyncio.Semaphore):
     async with sem:
@@ -321,6 +331,7 @@ async def analyze_one_symbol(sym: str, sem: asyncio.Semaphore):
                 asyncio.to_thread(fetch_okx_data, sym, "1W", 100),
             )
             data = calculate_indicators(raw_1d, raw_3d, raw_1w)
+            data["close"] = await asyncio.to_thread(get_live_price, sym, data["close"])
             score, mode, min_px, max_px, grids, reasons = evaluate_grid_signal(data)
             step_pct = round(((max_px - min_px) / data["close"] * 100) / grids, 2)
             return {"ok": True, "score": score, "sym": sym, "sector": sector_name, "cap_advice": cap_advice,
