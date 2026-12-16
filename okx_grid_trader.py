@@ -135,8 +135,11 @@ def start_okx_futures_grid(
         "sz": str(round(float(sz_usdt), 2)),
         "stopType": "1"
     }
-    if tp_px and float(tp_px) > 0:
-        payload["tpTriggerPx"] = _round_tick(float(tp_px), tick_sz)
+    if direction == "long":
+        payload["moveUp"] = True
+    elif direction == "short":
+        payload["moveDown"] = True
+
     if sl_px and float(sl_px) > 0:
         payload["slTriggerPx"] = _round_tick(float(sl_px), tick_sz)
 
@@ -149,6 +152,8 @@ def start_okx_futures_grid(
         return False, _extract_okx_error(res)
     except Exception as e:
         return False, str(e)
+    
+
 
 def stop_okx_futures_grid(inst_id: str, algo_id: str) -> tuple:
     api_key = os.getenv("OKX_API_KEY", "").strip()
@@ -178,3 +183,14 @@ def stop_okx_futures_grid(inst_id: str, algo_id: str) -> tuple:
         return False, _extract_okx_error(res)
     except Exception as e:
         return False, str(e)
+
+def get_active_okx_grid_symbols() -> set:
+    api_key = os.getenv("OKX_API_KEY", "").strip()
+    if not api_key or os.getenv("OKX_DEMO_MODE", "0").strip() == "1":
+        return set()
+    path = "/api/v5/tradingBot/grid/orders-algo-pending?algoOrdType=contract_grid"
+    try:
+        res = requests.get(BASE_URL + path, headers=_sign_request("GET", path), timeout=8).json()
+        return {item.get("instId") for item in (res.get("data") or []) if item.get("instId")}
+    except Exception:
+        return set()

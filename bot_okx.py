@@ -14,7 +14,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from indicators import fetch_okx_data, calculate_indicators, evaluate_grid_signal
 from okx_favorites import get_okx_favorites, add_favorites, remove_favorites
 from backtest_engine import run_telegram_backtest
-from okx_grid_trader import start_okx_futures_grid, stop_okx_futures_grid, parse_lev_and_cap
+from okx_grid_trader import start_okx_futures_grid, stop_okx_futures_grid, parse_lev_and_cap, get_active_okx_grid_symbols
 
 
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
@@ -28,30 +28,30 @@ TIMEFRAME = "1D"
 VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 
 SECTOR_MAP = {
-    "BTC": ("🪙 Crypto Chủ lực", "100$ | Đòn bẩy 3.0x"), "ETH": ("🪙 Crypto Chủ lực", "100$ | Đòn bẩy 2.5x"),
-    "SOL": ("🪙 Crypto Biên độ cao", "100$ | Đòn bẩy 2.5x"), "XRP": ("🪙 Crypto", "100$ | Đòn bẩy 2.0x"),
-    "BNB": ("🪙 Crypto Chủ lực", "100$ | Đòn bẩy 2.5x"), "DOGE": ("🪙 Crypto Biên độ cao", "100$ | Đòn bẩy 2.0x"),
-    "ADA": ("🪙 Crypto", "100$ | Đòn bẩy 2.0x"), "AVAX": ("🪙 Crypto Biên độ cao", "100$ | Đòn bẩy 2.0x"),
-    "LINK": ("🪙 Crypto", "100$ | Đòn bẩy 2.0x"), "DOT": ("🪙 Crypto", "100$ | Đòn bẩy 2.0x"),
-    "TON": ("🪙 Crypto", "100$ | Đòn bẩy 2.0x"), "SUI": ("🪙 Crypto Biên độ cao", "100$ | Đòn bẩy 2.0x"),
-    "LTC": ("🪙 Crypto Chủ lực", "100$ | Đòn bẩy 2.5x"), "BCH": ("🪙 Crypto", "100$ | Đòn bẩy 2.0x"),
-    "UNI": ("🪙 Crypto", "100$ | Đòn bẩy 2.0x"), "AAVE": ("🪙 Crypto", "100$ | Đòn bẩy 2.0x"),
-    "XAU": ("🥇 Vàng / Chỉ số", "100$ | Đòn bẩy 5.0x"), "XAG": ("🥇 Vàng / Chỉ số", "100$ | Đòn bẩy 3.0x"),
-    "CL": ("🥇 Vàng / Hàng hóa", "100$ | Đòn bẩy 2.5x"), "US500": ("🥇 Vàng / Chỉ số", "100$ | Đòn bẩy 3.0x"),
-    "USTEC": ("🥇 Vàng / Chỉ số", "100$ | Đòn bẩy 3.0x"), "NVDA": ("💻 Công nghệ / Bán dẫn", "100$ | Đòn bẩy 2.5x"),
-    "AAPL": ("💻 Công nghệ / Bán dẫn", "100$ | Đòn bẩy 2.5x"), "MSFT": ("💻 Công nghệ / Bán dẫn", "100$ | Đòn bẩy 2.5x"),
-    "GOOGL": ("💻 Công nghệ / Bán dẫn", "100$ | Đòn bẩy 2.5x"), "AMZN": ("💻 Công nghệ / Bán dẫn", "100$ | Đòn bẩy 2.5x"),
-    "META": ("💻 Công nghệ / Bán dẫn", "100$ | Đòn bẩy 2.5x"), "TSLA": ("💻 Công nghệ / Bán dẫn", "100$ | Đòn bẩy 2.0x"),
-    "AMD": ("💻 Công nghệ / Bán dẫn", "100$ | Đòn bẩy 2.5x"), "NFLX": ("💻 Công nghệ / Bán dẫn", "100$ | Đòn bẩy 2.5x"),
-    "PLTR": ("💻 Công nghệ / Bán dẫn", "100$ | Đòn bẩy 2.0x"), "COIN": ("🏦 Tài chính", "100$ | Đòn bẩy 2.0x"),
-    "JPM": ("🏦 Tài chính", "100$ | Đòn bẩy 2.5x"), "GS": ("🏦 Tài chính", "100$ | Đòn bẩy 2.5x"),
-    "HOOD": ("🏦 Tài chính", "100$ | Đòn bẩy 2.0x"), "V": ("🏦 Tài chính", "100$ | Đòn bẩy 2.5x"),
-    "GE": ("🏭 Công nghiệp & Bán lẻ", "100$ | Đòn bẩy 2.5x"), "BA": ("🏭 Công nghiệp & Bán lẻ", "100$ | Đòn bẩy 2.5x"),
-    "WMT": ("🏭 Công nghiệp & Bán lẻ", "100$ | Đòn bẩy 3.0x"), "COST": ("🏭 Công nghiệp & Bán lẻ", "100$ | Đòn bẩy 2.5x"),
-    "NKE": ("🏭 Công nghiệp & Bán lẻ", "100$ | Đòn bẩy 2.5x"), "LLY": ("💊 Y tế & Dược phẩm", "100$ | Đòn bẩy 2.5x"),
-    "UNH": ("💊 Y tế & Dược phẩm", "100$ | Đòn bẩy 2.5x"), "JNJ": ("💊 Y tế & Dược phẩm", "100$ | Đòn bẩy 2.5x"),
-    "PFE": ("💊 Y tế & Dược phẩm", "100$ | Đòn bẩy 2.5x"), "MRK": ("💊 Y tế & Dược phẩm", "100$ | Đòn bẩy 2.5x"),
-    "ISRG": ("💊 Y tế & Dược phẩm", "100$ | Đòn bẩy 2.5x"),
+    "BTC": ("🪙 Crypto Chủ lực", "150$ | Đòn bẩy 3.0x"), "ETH": ("🪙 Crypto Chủ lực", "150$ | Đòn bẩy 2.5x"),
+    "SOL": ("🪙 Crypto Biên độ cao", "150$ | Đòn bẩy 2.5x"), "XRP": ("🪙 Crypto", "150$ | Đòn bẩy 2.0x"),
+    "BNB": ("🪙 Crypto Chủ lực", "150$ | Đòn bẩy 2.5x"), "DOGE": ("🪙 Crypto Biên độ cao", "150$ | Đòn bẩy 2.0x"),
+    "ADA": ("🪙 Crypto", "150$ | Đòn bẩy 2.0x"), "AVAX": ("🪙 Crypto Biên độ cao", "150$ | Đòn bẩy 2.0x"),
+    "LINK": ("🪙 Crypto", "150$ | Đòn bẩy 2.0x"), "DOT": ("🪙 Crypto", "150$ | Đòn bẩy 2.0x"),
+    "TON": ("🪙 Crypto", "150$ | Đòn bẩy 2.0x"), "SUI": ("🪙 Crypto Biên độ cao", "150$ | Đòn bẩy 2.0x"),
+    "LTC": ("🪙 Crypto Chủ lực", "150$ | Đòn bẩy 2.5x"), "BCH": ("🪙 Crypto", "150$ | Đòn bẩy 2.0x"),
+    "UNI": ("🪙 Crypto", "150$ | Đòn bẩy 2.0x"), "AAVE": ("🪙 Crypto", "150$ | Đòn bẩy 2.0x"),
+    "XAU": ("🥇 Vàng / Chỉ số", "150$ | Đòn bẩy 5.0x"), "XAG": ("🥇 Vàng / Chỉ số", "150$ | Đòn bẩy 3.0x"),
+    "CL": ("🥇 Vàng / Hàng hóa", "150$ | Đòn bẩy 2.5x"), "US500": ("🥇 Vàng / Chỉ số", "150$ | Đòn bẩy 3.0x"),
+    "USTEC": ("🥇 Vàng / Chỉ số", "150$ | Đòn bẩy 3.0x"), "NVDA": ("💻 Công nghệ / Bán dẫn", "150$ | Đòn bẩy 2.5x"),
+    "AAPL": ("💻 Công nghệ / Bán dẫn", "150$ | Đòn bẩy 2.5x"), "MSFT": ("💻 Công nghệ / Bán dẫn", "150$ | Đòn bẩy 2.5x"),
+    "GOOGL": ("💻 Công nghệ / Bán dẫn", "150$ | Đòn bẩy 2.5x"), "AMZN": ("💻 Công nghệ / Bán dẫn", "150$ | Đòn bẩy 2.5x"),
+    "META": ("💻 Công nghệ / Bán dẫn", "150$ | Đòn bẩy 2.5x"), "TSLA": ("💻 Công nghệ / Bán dẫn", "150$ | Đòn bẩy 2.0x"),
+    "AMD": ("💻 Công nghệ / Bán dẫn", "150$ | Đòn bẩy 2.5x"), "NFLX": ("💻 Công nghệ / Bán dẫn", "150$ | Đòn bẩy 2.5x"),
+    "PLTR": ("💻 Công nghệ / Bán dẫn", "150$ | Đòn bẩy 2.0x"), "COIN": ("🏦 Tài chính", "150$ | Đòn bẩy 2.0x"),
+    "JPM": ("🏦 Tài chính", "150$ | Đòn bẩy 2.5x"), "GS": ("🏦 Tài chính", "150$ | Đòn bẩy 2.5x"),
+    "HOOD": ("🏦 Tài chính", "150$ | Đòn bẩy 2.0x"), "V": ("🏦 Tài chính", "150$ | Đòn bẩy 2.5x"),
+    "GE": ("🏭 Công nghiệp & Bán lẻ", "150$ | Đòn bẩy 2.5x"), "BA": ("🏭 Công nghiệp & Bán lẻ", "150$ | Đòn bẩy 2.5x"),
+    "WMT": ("🏭 Công nghiệp & Bán lẻ", "150$ | Đòn bẩy 3.0x"), "COST": ("🏭 Công nghiệp & Bán lẻ", "150$ | Đòn bẩy 2.5x"),
+    "NKE": ("🏭 Công nghiệp & Bán lẻ", "150$ | Đòn bẩy 2.5x"), "LLY": ("💊 Y tế & Dược phẩm", "150$ | Đòn bẩy 2.5x"),
+    "UNH": ("💊 Y tế & Dược phẩm", "150$ | Đòn bẩy 2.5x"), "JNJ": ("💊 Y tế & Dược phẩm", "150$ | Đòn bẩy 2.5x"),
+    "PFE": ("💊 Y tế & Dược phẩm", "150$ | Đòn bẩy 2.5x"), "MRK": ("💊 Y tế & Dược phẩm", "150$ | Đòn bẩy 2.5x"),
+    "ISRG": ("💊 Y tế & Dược phẩm", "150$ | Đòn bẩy 2.5x"),
 }
 
 def _fmt_px(x: float) -> float:
@@ -69,7 +69,7 @@ def get_live_price(symbol: str, fallback_px: float) -> float:
 
 def get_sector_info(symbol: str) -> tuple:
     base = symbol.replace("-USDT-SWAP", "").upper()
-    return SECTOR_MAP.get(base, ("🌐 Tài sản khác", "100$ | Đòn bẩy 2.0x"))
+    return SECTOR_MAP.get(base, ("🌐 Tài sản khác", "150$ | Đòn bẩy 2.0x"))
 
 def get_tp_sl_text(mode: str, close: float, atr: float, min_px: float, max_px: float) -> str:
     dec = 2 if close >= 100 else (3 if close >= 10 else 4)
@@ -304,13 +304,12 @@ async def list_symbols_command(update: Update, context: ContextTypes.DEFAULT_TYP
     await update.message.reply_text(f"📋 **DANH SÁCH {len(symbols)} MÃ ĐANG QUÉT:**\n\n" + "\n".join(lines), parse_mode="Markdown")
 
 def get_running_symbols() -> set:
-    try:
-        conn = sqlite3.connect(DB_FILE)
-        rows = conn.execute("SELECT DISTINCT symbol FROM active_grids WHERE status = 'RUNNING'").fetchall()
-        conn.close()
-        return {r[0] for r in rows}
-    except Exception:
-        return set()
+    conn = sqlite3.connect(DB_FILE)
+    rows = conn.execute("SELECT symbol FROM active_grids WHERE status = 'RUNNING'").fetchall()
+    conn.close()
+    db_syms = {r[0] for r in rows}
+    okx_syms = get_active_okx_grid_symbols()
+    return db_syms | okx_syms
     
 def get_live_price(inst_id: str, fallback_px: float = 0.0) -> float:
     import urllib.request
@@ -346,6 +345,8 @@ async def analyze_one_symbol(sym: str, sem: asyncio.Semaphore):
         except Exception as e:
             print(f"Lỗi {sym}: {e}")
             return {"ok": False}
+        
+SENT_SIGNALS_DATE = {}
 
 async def scan_market_job(manual_chat_id=None, manual_thread_id=None):
     print(f"[{datetime.now().strftime('%H:%M:%S')}] Đang quét Đa khung từ OKX...", flush=True)
@@ -361,6 +362,10 @@ async def scan_market_job(manual_chat_id=None, manual_thread_id=None):
             score, sym, mode, d = res["score"], res["sym"], res["mode"], res["data"]
             ranking.append((score, sym, res["sector"], mode, res["close"], res["min_px"], res["max_px"], res["grids"]))
             if score >= 85 and sym not in running_syms:
+                today_str = datetime.now(VN_TZ).strftime("%Y-%m-%d")
+                if SENT_SIGNALS_DATE.get(sym) == today_str:
+                    continue
+                SENT_SIGNALS_DATE[sym] = today_str
                 r_txt = "\n".join([f"  - {r}" for r in res["reasons"]])
                 tp_sl = get_tp_sl_text(mode, res["close"], res["atr"], res["min_px"], res["max_px"])
                 msg = (f"🟢 **TÍN HIỆU MỞ BOT ĐA KHUNG**\n• Cặp: `{sym}` | Điểm: **{score}/100** ({res['sector']})\n"
@@ -609,7 +614,7 @@ async def daily_health_check(summary_chat_id=None, summary_thread_id=None, silen
             rep = (f"{header} (ID #{gid})\n"
                    f"• Cặp: `{sym}` | {mode} | **{status}**\n"
                    f"• Mở lúc: `{created_at}` | Giá vào: `{entry_px}` ➔ Hiện tại: `{live_px}` ({pos_pct}%)\n"
-                   f"• Tạm tính (Vốn 100$): {pnl_text}\n"
+                   f"• Tạm tính (Vốn 150$): {pnl_text}\n"
                    f"• Chỉ báo 1D: EMA25 `{data['ema25']}` | TSI `{data['tsi']}`/`{data['tsi_sig']}`\n\n"
                    f"Đánh giá:\n{detail}")
             await send_to_topic(rep, topic_id=target_topic, reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🛑 Đã đóng bot này trên OKX", callback_data=f"C|{gid}")]]))
@@ -630,7 +635,7 @@ async def daily_health_check(summary_chat_id=None, summary_thread_id=None, silen
     t_icon = "💰" if total_pnl_usd >= 0 else "📉"
     summary_text = (
         f"📋 **BẢNG TỔNG HỢP DANH MỤC BOT ({len(bots)} BOT)**\n"
-        f"• Tổng vốn đang chạy: **`{total_cap:,.0f}$`** *(100$/bot)*\n"
+        f"• Tổng vốn đang chạy: **`{total_cap:,.0f}$`** *(150$/bot)*\n"
         f"• Tổng Lãi/Lỗ tạm tính: {t_icon} **`{t_sign}{total_pnl_usd:,.2f}$` (`{t_sign}{total_roi}%`)**\n\n"
         + "\n".join(summary_rows)
     )
@@ -675,7 +680,6 @@ async def main():
     scheduler.add_job(daily_health_check, 'cron', minute='1,16,31,46', kwargs={"silent_ok": True})
     scheduler.start()
     print("🚀 AI Bot Lưới Đa Khung + Backtest Engine đã sẵn sàng!")
-    await scan_market_job()
     while True:
         await asyncio.sleep(3600)
 
