@@ -415,10 +415,10 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 cur_px = await asyncio.to_thread(get_live_price, full_sym, ind["close"])
                 atr_val = ind["atr"]
                 if full_mode == "Long Grid":
-                    tp_px = float(max_px)
+                    tp_px = float(max_px) * 1.005
                     sl_px = max(float(min_px) * 0.98, cur_px - 2.0 * atr_val)
                 elif full_mode == "Short Grid":
-                    tp_px = float(min_px)
+                    tp_px = float(min_px) * 0.995
                     sl_px = min(float(max_px) * 1.02, cur_px + 2.0 * atr_val)
             except Exception:
                 pass
