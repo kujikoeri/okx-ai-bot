@@ -8,8 +8,8 @@ import hashlib
 import requests
 from datetime import datetime, timezone
 
-OKX_API_KEY = os.getenv("OKX_API_KEY", "9253e30d-6a42-4617-a901-a01912d4b13f")
-OKX_SECRET_KEY = os.getenv("OKX_SECRET_KEY", "9DFDD95060C2CB42C94DF54F365CD87F")
+OKX_API_KEY = os.getenv("OKX_API_KEY", "0e69b947-7a41-46ab-a46a-7722a8bf83a8")
+OKX_SECRET_KEY = os.getenv("OKX_SECRET_KEY", "80428A0B8FDB5A59DFB25652AEFA2196")
 OKX_PASSPHRASE = os.getenv("OKX_PASSPHRASE", "Giang_boy3317@#$")
 OKX_DEMO_MODE = os.getenv("OKX_DEMO_MODE", "1")  # "1" = Demo Trading, "0" = Tài khoản thật
 BASE_URL = "https://okx.com"
