@@ -1,4 +1,5 @@
 import os
+import asyncio
 import sqlite3
 import requests
 from datetime import datetime, timedelta, timezone
@@ -7,7 +8,7 @@ from telegram.ext import ContextTypes
 from okx_grid_trader import _sign_request, BASE_URL
 
 VN_TZ = timezone(timedelta(hours=7))
-DB_FILE = "grid_bot.db"
+DB_FILE = "okx_ai_grid.db"
 GROUP_CHAT_ID = -1005707735939
 PNL_TOPIC_ID = 565  # Topic: THỐNG KÊ TUẦN-THÁNG-NĂM
 START_TRACK_DATE = "2026-12-16 00:00:00"  # Chỉ tính các bot mở mới từ 16/12/2026 trở đi
@@ -27,22 +28,24 @@ def init_pnl_table():
     conn.commit()
     conn.close()
 
-def sync_closed_bots_from_okx():
-    """Chỉ kéo lịch sử Bot Lưới mở từ 16/12/2026 trở đi để bắt đầu từ 0.00$"""
+def sync_closed_bots_from_okx() -> list:
+    """Kéo lịch sử Bot Lưới thật từ OKX (mở từ 16/12/2026 trở đi) & trả về các bot mới chốt."""
     init_pnl_table()
     api_key = os.getenv("OKX_API_KEY", "").strip()
     if not api_key or os.getenv("OKX_DEMO_MODE", "0").strip() == "1":
-        return
+        return []
 
     path = "/api/v5/tradingBot/grid/orders-algo-history?algoOrdType=contract_grid&limit=100"
     try:
         res = requests.get(BASE_URL + path, headers=_sign_request("GET", path), timeout=10).json()
         items = res.get("data") or []
     except Exception:
-        return
+        return []
 
     conn = sqlite3.connect(DB_FILE)
-    for it in items:
+    newly_closed = []
+
+        for it in items:
         algo_id = str(it.get("algoId", ""))
         inst_id = it.get("instId", "")
         if not algo_id or not inst_id:
@@ -51,19 +54,24 @@ def sync_closed_bots_from_okx():
         c_time_ms = int(it.get("cTime") or 0)
         created_dt = datetime.fromtimestamp(c_time_ms / 1000.0, tz=VN_TZ).strftime("%Y-%m-%d %H:%M:%S")
         if created_dt < START_TRACK_DATE:
-            continue  # Bỏ qua toàn bộ bot cũ trước ngày 16/12/2026
+            continue
 
         direction = it.get("direction", "neutral").upper()
         total_pnl = round(float(it.get("totalPnl") or 0.0), 2)
         u_time_ms = int(it.get("uTime") or c_time_ms)
         closed_dt = datetime.fromtimestamp(u_time_ms / 1000.0, tz=VN_TZ).strftime("%Y-%m-%d %H:%M:%S")
 
+        existed = conn.execute("SELECT 1 FROM trade_history WHERE algo_id = ?", (algo_id,)).fetchone()
         conn.execute(
             "INSERT OR REPLACE INTO trade_history (algo_id, symbol, side, pnl, closed_at) VALUES (?, ?, ?, ?, ?)",
             (algo_id, inst_id, direction, total_pnl, closed_dt)
         )
+        if not existed:
+            newly_closed.append((inst_id.replace("-USDT-SWAP", ""), direction, total_pnl))
     conn.commit()
     conn.close()
+    return newly_closed
+
 
 def build_pnl_report(period: str = "all") -> str:
     """period: 'w' (Tuần), 'm' (Tháng), 'y' (Năm), 'all' (Tất cả)"""
@@ -144,10 +152,5 @@ async def pnl_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     arg = context.args[0].lower() if context.args else "all"
     if arg not in ("w", "m", "y", "all"):
         arg = "all"
-    report = build_pnl_report(arg)
-    await context.bot.send_message(
-        chat_id=GROUP_CHAT_ID,
-        message_thread_id=PNL_TOPIC_ID,
-        text=report,
-        parse_mode="Markdown"
-    )
+    report = await asyncio.to_thread(build_pnl_report, arg)
+    await update.message.reply_text(report, parse_mode="Markdown")
