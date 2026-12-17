@@ -154,3 +154,24 @@ async def pnl_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         arg = "all"
     report = await asyncio.to_thread(build_pnl_report, arg)
     await update.message.reply_text(report, parse_mode="Markdown")
+
+REINVEST_RATIO = 0.25  # Mặc định tái đầu tư 25% lãi ròng (giữ 75% an toàn trong ví)
+BASE_BOT_CAPITAL = 150.0
+MAX_BOT_CAPITAL = 2000.0
+
+def get_dynamic_bot_capital(max_bots: int = 6) -> tuple:
+    """Tính vốn động (Tổng nạp & Vốn lưới 2/3) dựa trên lãi ròng thực tế đã chốt."""
+    init_pnl_table()
+    conn = sqlite3.connect(DB_FILE)
+    row = conn.execute("SELECT COALESCE(SUM(pnl), 0.0) FROM trade_history").fetchone()
+    conn.close()
+    realized_pnl = round(float(row[0] or 0.0), 2)
+
+    if realized_pnl > 0 and REINVEST_RATIO > 0:
+        bonus_per_bot = (realized_pnl * REINVEST_RATIO) / max(1, max_bots)
+        total_cap = min(MAX_BOT_CAPITAL, round(BASE_BOT_CAPITAL + bonus_per_bot, 2))
+    else:
+        total_cap = BASE_BOT_CAPITAL
+
+    grid_cap = round(total_cap * (2.0 / 3.0), 2)
+    return total_cap, grid_cap, realized_pnl, REINVEST_RATIO

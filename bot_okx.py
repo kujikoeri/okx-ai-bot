@@ -13,7 +13,7 @@ from telegram.ext import Application, CallbackQueryHandler, CommandHandler, Cont
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from okx_favorites import get_okx_favorites, add_favorites, remove_favorites
 from backtest_engine import run_telegram_backtest
-from pnl_tracker import init_pnl_table, pnl_command, build_pnl_report, sync_closed_bots_from_okx, PNL_TOPIC_ID
+from pnl_tracker import init_pnl_table, pnl_command, build_pnl_report, sync_closed_bots_from_okx, get_dynamic_bot_capital, PNL_TOPIC_ID
 from okx_grid_trader import start_okx_futures_grid, stop_okx_futures_grid, parse_lev_and_cap, get_okx_running_bots_pnl, amend_okx_grid_sl
 from indicators import fetch_okx_data, calculate_indicators, evaluate_grid_signal, get_asset_profile
 
@@ -483,8 +483,9 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
             # 1. Tính TP / SL cứng theo ATR thực tế & gửi lệnh mở Bot Lưới sang OKX
             _, cap_info = get_sector_info(full_sym)
-            sz_usdt, lev = parse_lev_and_cap(cap_info)
-            tp_px, sl_px = 0.0, 0.0
+            _, lev = parse_lev_and_cap(cap_info)
+            dyn_total, sz_usdt, _, _ = get_dynamic_bot_capital(MAX_ACTIVE_BOTS)
+
             try:
                 raw_1d, raw_3d, raw_1w = await asyncio.gather(
                     asyncio.to_thread(fetch_okx_data, full_sym, "1D", 120),
@@ -524,7 +525,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             orig_text = query.message.text or ""
             if "ĐÃ MỞ BOT OKX" not in orig_text:
                 await query.edit_message_text(
-                    text=orig_text + f"\n\n✅ **ĐÃ MỞ BOT OKX** (ID `#{gid}` | algoId: `{algo_res}` | Vốn: `{sz_usdt}$` `{lev}x` | {mode_tag})",
+                    text=orig_text + f"\n\n✅ **ĐÃ MỞ BOT OKX** (ID `#{gid}` | algoId: `{algo_res}` | Tổng nạp: `{dyn_total}$` | Lưới: `{sz_usdt}$` `{lev}x` | {mode_tag})",
                     reply_markup=kb_close
                 )
 
@@ -767,13 +768,37 @@ async def daily_health_check(summary_chat_id=None, summary_thread_id=None, silen
     elif not silent_ok and str(summary_thread_id) != str(THREAD_REPORT):
         await send_to_topic(summary_text, topic_id=THREAD_REPORT)
 
+async def capital_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_authorized(update): return
+    import pnl_tracker
+    if context.args:
+        try:
+            pct = float(context.args[0].replace("%", ""))
+            if pct not in (0, 25, 50):
+                return await update.message.reply_text("⚠️ Chỉ hỗ trợ mức tái đầu tư `0%`, `25%` hoặc `50%` (VD: `/capital 25`).", parse_mode="Markdown")
+            pnl_tracker.REINVEST_RATIO = pct / 100.0
+        except ValueError:
+            return await update.message.reply_text("⚠️ Cú pháp: `/capital 25` (hoặc `0`, `50`).", parse_mode="Markdown")
+
+    tot_cap, grid_cap, real_pnl, ratio = get_dynamic_bot_capital(MAX_ACTIVE_BOTS)
+    reserve_cap = round(tot_cap - grid_cap, 2)
+    msg = (
+        f"💰 **QUẢN LÝ VỐN LÃI KÉP TỰ ĐỘNG**\n"
+        f"• Tổng lãi ròng đã chốt (OKX): **`{real_pnl:+.2f}$`**\n"
+        f"• Tỷ lệ tái đầu tư lãi kép: **`{int(ratio * 100)}%`** *(Giữ an toàn `{100 - int(ratio * 100)}%` trong ví)*\n"
+        f"• Vốn tự động cho mỗi bot mới: **`{tot_cap:.2f}$`**\n"
+        f"   └ Chạy lưới (2/3): **`{grid_cap:.2f}$`** | Quỹ đệm dự trữ (1/3): **`{reserve_cap:.2f}$`**\n\n"
+        f"💡 *Đổi tỷ lệ: `/capital 0` (Vốn cố định 150$) | `/capital 25` | `/capital 50`*"
+    )
+    await update.message.reply_text(msg, parse_mode="Markdown")
+
 async def main():
     keep_alive()
     cmds = [
         ("start", start_command), ("help", help_command), ("status", status_command),
         ("report", report_command), ("setentry", setentry_command), ("grid", grid_command),
         ("backtest", backtest_command), ("list", list_symbols_command),
-        ("add", add_symbol_command), ("remove", remove_symbol_command), ("id", id_command)
+        ("add", add_symbol_command), ("remove", remove_symbol_command), ("id", id_command), ("capital", capital_command),
     ]
 
     for cmd, fn in cmds:
@@ -794,6 +819,7 @@ async def main():
             ("help", "Xem hướng dẫn sử dụng"),
             ("setentry", "Cập nhật giá vào thật (VD: /setentry 1 6.975)"),
             ("pnl", "Thống kê lãi/lỗ Tuần-Tháng-Năm theo mã"),
+            ("capital", "Tổng lãi ròng"),
         ])
     except Exception:
         pass
