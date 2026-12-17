@@ -250,3 +250,25 @@ def get_okx_running_bots_pnl() -> dict:
     except Exception as e:
         print(f"Lỗi get_okx_running_bots_pnl: {e}", flush=True)
         return {}
+
+def amend_okx_grid_sl(inst_id: str, algo_id: str, new_sl_px: float) -> tuple:
+    """Dời mức Stop-Loss cứng của Bot Lưới đang chạy trên OKX (VD: dời về hòa vốn)."""
+    api_key = os.getenv("OKX_API_KEY", "").strip()
+    if not api_key or not algo_id or str(algo_id).startswith("DEMO_") or os.getenv("OKX_DEMO_MODE", "0").strip() == "1":
+        return False, "Chế độ Demo hoặc thiếu algoId"
+    meta = _get_instrument_meta(inst_id)
+    tick_sz = str(meta.get("tickSz", "0.0001"))
+    path = "/api/v5/tradingBot/grid/amend-order-algo"
+    payload = {
+        "algoId": str(algo_id),
+        "instId": inst_id,
+        "slTriggerPx": _round_tick(float(new_sl_px), tick_sz)
+    }
+    body_str = json.dumps(payload)
+    try:
+        res = requests.post(BASE_URL + path, headers=_sign_request("POST", path, body_str), data=body_str, timeout=10).json()
+        if res.get("code") == "0":
+            return True, f"Đã dời SL trên OKX về `{payload['slTriggerPx']}`"
+        return False, _extract_okx_error(res)
+    except Exception as e:
+        return False, str(e)
