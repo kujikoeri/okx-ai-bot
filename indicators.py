@@ -56,8 +56,12 @@ def _calc_tf_stats(df: pd.DataFrame) -> dict:
     dx = (100 * (pdi - mdi).abs() / (pdi + mdi).replace(0, np.nan)).fillna(0)
     adx = dx.ewm(alpha=1/14, adjust=False).mean()
 
+    high_60 = float(h.tail(60).max())
+    low_60 = float(l.tail(60).min())
+
     return {
         "open": float(o.iloc[-1]), "close": float(c.iloc[-1]), "atr": float(atr14.iloc[-1]),
+        "high_60": high_60, "low_60": low_60,
         "ema12": float(ema12.iloc[-1]), "ema25": float(ema25.iloc[-1]),
         "dif": float(dif.iloc[-1]), "dea": float(dea.iloc[-1]),
         "hist": float(hist.iloc[-1]), "prev_hist": float(hist.iloc[-2]),
@@ -113,48 +117,57 @@ def evaluate_grid_signal(data: dict) -> tuple:
                 f"🔥 Song kiếm động lượng: TSI ({round(tsi,2)}) < Signal ({round(tsi_sig,2)}) & MACD Hist đỏ ({round(hist,4)})"
             ]
 
-    # 2. ĐA KHUNG CHUẨN (85 - 95đ)
-    is_bull_1d = close > ema12 and ema12 > ema25 and pdi > mdi and tsi > tsi_sig and tsi > 0 and hist > 0
-    is_bear_1d = close < ema12 and ema12 < ema25 and mdi > pdi and tsi < tsi_sig and tsi < 0 and hist < 0
+    # 2. ĐA KHUNG CHUẨN (85 - 95đ) — Đã thêm Khiên chặn MACD quay đầu, ADX > 35 & sát đáy/đỉnh 60 phiên
+    dist_to_res60 = d1.get("high_60", close + 5 * atr) - close
+    dist_to_sup60 = close - d1.get("low_60", close - 5 * atr)
+    is_bull_1d = (
+        close > ema12 and ema12 > ema25 and pdi > mdi
+        and tsi > tsi_sig and tsi > 0 and hist > 0 and hist > prev_hist
+        and dist_to_res60 >= 1.2 * atr
+    )
+    is_bear_1d = (
+        close < ema12 and ema12 < ema25 and mdi > pdi
+        and tsi < tsi_sig and tsi < 0 and hist < 0 and hist < prev_hist
+        and dist_to_sup60 >= 1.2 * atr
+    )
 
-    if not is_shock_candle and adx > 25 and is_bull_1d:
+    if not is_shock_candle and 25.0 < adx <= 35.0 and is_bull_1d:
         score = 85
         reasons = [
-            f"📈 1D Tăng chuẩn: Giá ({_fmt_px(close)}) > EMA12 ({_fmt_px(ema12)}) > EMA25 ({_fmt_px(ema25)}) | ADX: {round(adx,1)}",
-            f"⚡ Song kiếm TSI + MACD: TSI ({round(tsi,2)}) > Signal ({round(tsi_sig,2)}) & MACD Hist > 0 ({round(hist,4)})"
+            f"📈 1D Tăng chuẩn: Giá ({_fmt_px(close)}) > EMA12/25 | ADX khỏe: {round(adx,1)}",
+            f"⚡ Song kiếm tăng tốc: TSI ({round(tsi,2)}) > Sig & MACD Hist mở rộng ({round(prev_hist,4)} ➔ {round(hist,4)})"
         ]
         if d3 and d3["close"] > d3["ema25"] and d3["pdi"] > d3["mdi"]:
-            score += 5
-            reasons.append("✅ 3D Đồng thuận tăng (Giá > EMA25 & PDI > MDI)")
+            score += 5; reasons.append("✅ 3D Đồng thuận tăng")
         if w1 and w1["close"] > w1["ema25"] and w1["pdi"] > w1["mdi"]:
-            score += 5
-            reasons.append("✅ 1W Đồng thuận tăng dài hạn")
+            score += 5; reasons.append("✅ 1W Đồng thuận tăng dài hạn")
         min_px = _fmt_px(min(close - 2.0 * atr, close * 0.97))
         max_px = _fmt_px(max(close + 4.5 * atr, close * 1.04))
         return score, "Long Grid", min_px, max_px, _calc_grids(close, min_px, max_px), reasons
 
-    if not is_shock_candle and adx > 25 and is_bear_1d:
+    if not is_shock_candle and 25.0 < adx <= 35.0 and is_bear_1d:
         score = 85
         reasons = [
-            f"📉 1D Giảm chuẩn: Giá ({_fmt_px(close)}) < EMA12 ({_fmt_px(ema12)}) < EMA25 ({_fmt_px(ema25)}) | ADX: {round(adx,1)}",
-            f"⚡ Song kiếm TSI + MACD: TSI ({round(tsi,2)}) < Signal ({round(tsi_sig,2)}) & MACD Hist < 0 ({round(hist,4)})"
+            f"📉 1D Giảm chuẩn: Giá ({_fmt_px(close)}) < EMA12/25 | ADX khỏe: {round(adx,1)}",
+            f"⚡ Song kiếm giảm tốc: TSI ({round(tsi,2)}) < Sig & MACD Hist mở rộng ({round(prev_hist,4)} ➔ {round(hist,4)})"
         ]
         if d3 and d3["close"] < d3["ema25"] and d3["mdi"] > d3["pdi"]:
-            score += 5
-            reasons.append("✅ 3D Đồng thuận giảm (Giá < EMA25 & MDI > PDI)")
+            score += 5; reasons.append("✅ 3D Đồng thuận giảm")
         if w1 and w1["close"] < w1["ema25"] and w1["mdi"] > w1["pdi"]:
-            score += 5
-            reasons.append("✅ 1W Đồng thuận giảm dài hạn")
+            score += 5; reasons.append("✅ 1W Đồng thuận giảm dài hạn")
         min_px = _fmt_px(min(close - 4.5 * atr, close * 0.96))
         max_px = _fmt_px(max(close + 2.0 * atr, close * 1.03))
         return score, "Short Grid", min_px, max_px, _calc_grids(close, min_px, max_px), reasons
 
-    # 3. TRUNG TÍNH / BỊ CHẶN DO NẾN CỘT ĐIỆN
+    # 3. TRUNG TÍNH / BỊ CHẶN RỦI RO CUỐI SÓNG
     reasons = [f"⏸️ Chưa đạt chuẩn mở bot (ADX 1D: {round(adx,1)} | TSI: {round(tsi,2)} | MACD Hist: {round(hist,4)})"]
     if is_shock_candle:
-        reasons.append(f"🛡️ Đã chặn nến cột điện / đuổi giá: Thân nến `{round(body_size/atr, 2)}x ATR` | Cách EMA12 `{round(dist_ema12/atr, 2)}x ATR`.")
-    elif (close > ema25 and hist <= 0) or (close < ema25 and hist >= 0):
-        reasons.append("🛡️ Đã chặn tín hiệu nhiễu do TSI và MACD Histogram chưa đồng thuận.")
-    min_px = _fmt_px(close - 2.5 * atr)
-    max_px = _fmt_px(close + 2.5 * atr)
+        reasons.append(f"🛡️ Chặn nến cột điện / đuổi giá xa EMA12.")
+    elif adx > 35.0:
+        reasons.append(f"🛡️ Chặn cuối chu kỳ: ADX ({round(adx,1)}) > 35.0, xu hướng đã quá căng.")
+    elif (close > ema25 and hist <= prev_hist) or (close < ema25 and hist >= prev_hist):
+        reasons.append(f"🛡️ Chặn MACD quay đầu: Histogram đang co ngắn ({round(prev_hist,4)} ➔ {round(hist,4)}).")
+    elif dist_to_sup60 < 1.2 * atr or dist_to_res60 < 1.2 * atr:
+        reasons.append("🛡️ Chặn sát vùng hỗ trợ/kháng cự cứng 60 phiên.")
+    min_px, max_px = _fmt_px(close - 2.5 * atr), _fmt_px(close + 2.5 * atr)
     return 50, "Trung tính (Neutral)", min_px, max_px, _calc_grids(close, min_px, max_px), reasons
