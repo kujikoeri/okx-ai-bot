@@ -45,7 +45,7 @@ def sync_closed_bots_from_okx() -> list:
     conn = sqlite3.connect(DB_FILE)
     newly_closed = []
 
-        for it in items:
+    for it in items:
         algo_id = str(it.get("algoId", ""))
         inst_id = it.get("instId", "")
         if not algo_id or not inst_id:
