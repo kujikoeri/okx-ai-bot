@@ -49,9 +49,13 @@ def _extract_okx_error(res: dict) -> str:
 def parse_lev_and_cap(cap_info: str) -> tuple:
     m_cap = re.search(r"(\d+(?:\.\d+)?)\$", cap_info)
     m_lev = re.search(r"(\d+(?:\.\d+)?)x", cap_info)
-    cap = float(m_cap.group(1)) if m_cap else 100.0
-    lev = str(int(float(m_lev.group(1)))) if m_lev else "2"
-    return cap, lev
+    total_cap = float(m_cap.group(1)) if m_cap else 150.0
+    # Chuẩn vốn OKX: 2/3 (100$) chạy lưới, giữ lại 1/3 (50$) làm ký quỹ dự trữ chống thanh lý
+    grid_cap = round(total_cap * (2.0 / 3.0), 2) if total_cap >= 150.0 else total_cap
+    lev_val = float(m_lev.group(1)) if m_lev else 2.0
+    lev = str(int(lev_val)) if lev_val.is_integer() else str(lev_val)
+    return grid_cap, lev
+
 
 def _get_instrument_meta(inst_id: str) -> dict:
     try:
@@ -123,17 +127,27 @@ def start_okx_futures_grid(
 
     # 2B. CHẾ ĐỘ TÀI KHOẢN THẬT (OKX_DEMO_MODE=0): Mở Bot Lưới + gắn sẵn TP/SL cứng lên sàn OKX
 
-    # Danh sách 12 mã tối ưu chế độ Trailing Dời biên (từ Backtest 6 năm)
+    # Danh sách 15 mã tối ưu chế độ Trailing Dời biên (từ Backtest 6 năm)
     TRAILING_SYMBOLS = {
         "BTC-USDT-SWAP", "SOL-USDT-SWAP", "XRP-USDT-SWAP", "DOGE-USDT-SWAP",
         "XLM-USDT-SWAP", "AVAX-USDT-SWAP", "UNI-USDT-SWAP", "AAVE-USDT-SWAP",
         "ATOM-USDT-SWAP", "PEPE-USDT-SWAP", "SEI-USDT-SWAP",
         "XAU-USDT-SWAP", "XAG-USDT-SWAP", "COIN-USDT-SWAP", "META-USDT-SWAP"
     }
-
     use_trailing = inst_id.upper() in TRAILING_SYMBOLS
 
-    # 2B. CHẾ ĐỘ TÀI KHOẢN THẬT (OKX_DEMO_MODE=0)
+    # Tự động điều chỉnh số lưới (grids) theo minSz thực tế của sàn OKX (tránh lỗi 51340)
+    mid_px = (float(min_px) + float(max_px)) / 2.0
+    ct_val = float(meta.get("ctVal", 1.0))
+    min_sz = float(meta.get("minSz", 1.0))
+    min_notional = mid_px * ct_val * min_sz
+    if min_notional > 0:
+        max_okx_grids = int((float(sz_usdt) * float(lev) * 0.85) // min_notional)
+        if max_okx_grids < 3:
+            req_usd = round((5 * min_notional) / (float(lev) * 0.85), 2)
+            return False, f"[51340] Vốn chạy lưới {sz_usdt}$ không đủ mở tối thiểu 3 lưới (Sàn yêu cầu ~{req_usd}$)"
+        grids = min(int(grids), max_okx_grids)
+
     path = "/api/v5/tradingBot/grid/order-algo"
     payload = {
         "instId": inst_id,
@@ -148,6 +162,7 @@ def start_okx_futures_grid(
         "sz": str(round(float(sz_usdt), 2)),
         "stopType": "1"
     }
+
     if use_trailing:
         if direction == "long":
             payload["moveUp"] = True
@@ -209,3 +224,28 @@ def get_active_okx_grid_symbols() -> set:
         return {item.get("instId") for item in (res.get("data") or []) if item.get("instId")}
     except Exception:
         return set()
+
+def get_okx_running_bots_pnl() -> dict:
+    """Lấy trực tiếp PnL thật, lợi nhuận lưới và đòn bẩy từ OKX theo algoId."""
+    api_key = os.getenv("OKX_API_KEY", "").strip()
+    if not api_key or os.getenv("OKX_DEMO_MODE", "0").strip() == "1":
+        return {}
+    path = "/api/v5/tradingBot/grid/orders-algo-pending?algoOrdType=contract_grid"
+    try:
+        res = requests.get(BASE_URL + path, headers=_sign_request("GET", path), timeout=8).json()
+        out = {}
+        for item in (res.get("data") or []):
+            aid = str(item.get("algoId", ""))
+            if not aid:
+                continue
+            out[aid] = {
+                "pnl": round(float(item.get("totalPnl") or 0.0), 2),
+                "roi": round(float(item.get("pnlRatio") or 0.0) * 100.0, 2),
+                "grid_pnl": round(float(item.get("gridProfit") or 0.0), 2),
+                "float_pnl": round(float(item.get("floatPnl") or 0.0), 2),
+                "lever": str(item.get("lever") or ""),
+            }
+        return out
+    except Exception as e:
+        print(f"Lỗi get_okx_running_bots_pnl: {e}", flush=True)
+        return {}

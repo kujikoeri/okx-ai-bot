@@ -14,7 +14,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from indicators import fetch_okx_data, calculate_indicators, evaluate_grid_signal
 from okx_favorites import get_okx_favorites, add_favorites, remove_favorites
 from backtest_engine import run_telegram_backtest
-from okx_grid_trader import start_okx_futures_grid, stop_okx_futures_grid, parse_lev_and_cap
+from okx_grid_trader import start_okx_futures_grid, stop_okx_futures_grid, parse_lev_and_cap, get_okx_running_bots_pnl
 from pnl_tracker import init_pnl_table, pnl_command, build_pnl_report, PNL_TOPIC_ID
 
 
@@ -70,7 +70,6 @@ SECTOR_MAP = {
     # 3. Nhóm Hàng hóa & Cổ phiếu Mỹ tinh chọn (8 mã)
     "XAU": ("🥇 Vàng Quốc tế", "150$ | Đòn bẩy 10.0x | 🚀 Trailing"),
     "XAG": ("🥈 Bạc Quốc tế", "150$ | Đòn bẩy 3.0x | 🚀 Trailing"),
-    "CL": ("🛢️ Dầu thô WTI", "150$ | Đòn bẩy 2.5x | 🛡️ Chốt biên"),
     "MSTR": ("₿ Cổ phiếu Kho bạc BTC", "150$ | Đòn bẩy 2.0x | 🛡️ Chốt biên"),
     "COIN": ("🏦 Cổ phiếu Crypto", "150$ | Đòn bẩy 2.0x | 🚀 Trailing"),
     "META": ("🌐 Cổ phiếu Công nghệ", "150$ | Đòn bẩy 2.5x | 🚀 Trailing"),
@@ -538,8 +537,10 @@ def calc_pnl_numbers(sym: str, mode: str, entry_px: float, cur_px: float, atr: f
     if not entry_px or entry_px <= 0:
         return 0.0, 0.0, 2.0, 0.0, 0.0
     _, cap_info = get_sector_info(sym)
-    lev = 2.5 if "2.5x" in cap_info else 2.0
+    m_lev = re.search(r"(\d+(?:\.\d+)?)x", cap_info)
+    lev = float(m_lev.group(1)) if m_lev else 2.0
     capital = 100.0
+
 
     if mode == "Long Grid":
         raw_pct = (cur_px - entry_px) / entry_px * 100
@@ -604,7 +605,8 @@ async def daily_health_check(summary_chat_id=None, summary_thread_id=None, silen
     if not bots:
         return
 
-    total_cap = len(bots) * 100.0
+    live_okx_pnl = await asyncio.to_thread(get_okx_running_bots_pnl)
+    total_cap = len(bots) * 150.0
     total_pnl_usd = 0.0
     summary_rows = []
 
@@ -615,9 +617,21 @@ async def daily_health_check(summary_chat_id=None, summary_thread_id=None, silen
             live_px = await asyncio.to_thread(get_live_price, sym, data["close"])
             pos_pct = round((live_px - min_px) / (max_px - min_px) * 100, 1)
 
-            usd, pct, _, _, _ = calc_pnl_numbers(sym, mode, entry_px, live_px, data["atr"], created_at)
+            real_info = live_okx_pnl.get(str(algo_id or ""))
+            if real_info:
+                usd = real_info["pnl"]
+                pct = real_info["roi"]
+                sign = "+" if usd >= 0 else ""
+                icon = "🟢" if usd >= 0 else "🔴"
+                pnl_text = (
+                    f"{icon} **{sign}{usd:.2f}$ ({sign}{pct:.2f}%)** "
+                    f"*(OKX Thật {real_info['lever']}x | Lưới: `+{real_info['grid_pnl']:.2f}$` | Vị thế: `{real_info['float_pnl']:+.2f}$`)*"
+                )
+            else:
+                usd, pct, _, _, _ = calc_pnl_numbers(sym, mode, entry_px, live_px, data["atr"], created_at)
+                pnl_text = estimate_grid_pnl(sym, mode, entry_px, live_px, data["atr"], created_at)
             total_pnl_usd += usd
-            pnl_text = estimate_grid_pnl(sym, mode, entry_px, live_px, data["atr"], created_at)
+
 
             warns, is_danger = [], False
             if entry_px and entry_px > 0:
