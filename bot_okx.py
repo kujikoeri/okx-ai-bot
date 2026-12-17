@@ -427,9 +427,9 @@ async def _auto_open_grid_bot(full_sym: str, full_mode: str, min_px: float, max_
         cur_px = await asyncio.to_thread(get_live_price, full_sym, ind["close"])
         atr_val = ind["atr"]
         if full_mode == "Long Grid":
-            tp_px, sl_px = float(max_px) * 1.005, max(float(min_px) * 0.98, cur_px - 2.0 * atr_val)
+            tp_px, sl_px = float(max_px) * 1.005, cur_px - 2.0 * atr_val
         elif full_mode == "Short Grid":
-            tp_px, sl_px = float(min_px) * 0.995, min(float(max_px) * 1.02, cur_px + 2.0 * atr_val)
+            tp_px, sl_px = float(min_px) * 0.995, cur_px + 2.0 * atr_val
     except Exception:
         pass
 
@@ -554,8 +554,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             # 1. Tính TP / SL cứng theo ATR thực tế & gửi lệnh mở Bot Lưới sang OKX
             _, cap_info = get_sector_info(full_sym)
             _, lev = parse_lev_and_cap(cap_info)
-            dyn_total, sz_usdt, _, _ = get_dynamic_bot_capital(MAX_ACTIVE_BOTS)
-
+            dyn_total, sz_usdt, _, _ = await asyncio.to_thread(get_dynamic_bot_capital, MAX_ACTIVE_BOTS)
             try:
                 raw_1d, raw_3d, raw_1w = await asyncio.gather(
                     asyncio.to_thread(fetch_okx_data, full_sym, "1D", 120),
@@ -566,11 +565,9 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 cur_px = await asyncio.to_thread(get_live_price, full_sym, ind["close"])
                 atr_val = ind["atr"]
                 if full_mode == "Long Grid":
-                    tp_px = float(max_px) * 1.005
-                    sl_px = max(float(min_px) * 0.98, cur_px - 2.0 * atr_val)
+                    tp_px, sl_px = float(max_px) * 1.005, cur_px - 2.0 * atr_val
                 elif full_mode == "Short Grid":
-                    tp_px = float(min_px) * 0.995
-                    sl_px = min(float(max_px) * 1.02, cur_px + 2.0 * atr_val)
+                    tp_px, sl_px = float(min_px) * 0.995, cur_px + 2.0 * atr_val
             except Exception:
                 pass
 

@@ -129,6 +129,8 @@ def _run_strategy_pass(df_1d: pd.DataFrame, df_3d: pd.DataFrame, df_1w: pd.DataF
             pos["days"] += 1
             exit_reason, exit_px = None, cur_close
             if pos["mode"] == "Long Grid":
+                if row["high"] >= pos["entry_px"] + 2.0 * data["atr"]:
+                    pos["sl_px"] = max(pos["sl_px"], pos["entry_px"] + 0.15 * data["atr"])
                 if row["low"] <= pos["sl_px"]:
                     exit_reason, exit_px = "SL Cứng", pos["sl_px"]
                 elif row["high"] >= pos["max_px"]:
@@ -142,6 +144,8 @@ def _run_strategy_pass(df_1d: pd.DataFrame, df_3d: pd.DataFrame, df_1w: pd.DataF
                 if not exit_reason and cur_close < data["ema25"] and data["mdi"] > data["pdi"]:
                     exit_reason = "Early Exit"
             else:
+                if row["low"] <= pos["entry_px"] - 2.0 * data["atr"]:
+                    pos["sl_px"] = min(pos["sl_px"], pos["entry_px"] - 0.15 * data["atr"])
                 if row["high"] >= pos["sl_px"]:
                     exit_reason, exit_px = "SL Cứng", pos["sl_px"]
                 elif row["low"] <= pos["min_px"]:
