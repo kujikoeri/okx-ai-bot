@@ -160,18 +160,22 @@ BASE_BOT_CAPITAL = 150.0
 MAX_BOT_CAPITAL = 2000.0
 
 def get_dynamic_bot_capital(max_bots: int = 6) -> tuple:
-    """Tính vốn động (Tổng nạp & Vốn lưới 2/3) dựa trên lãi ròng thực tế đã chốt."""
+    """Tính vốn động & tự động khóa lãi kép về 0% nếu dính chuỗi 3 lệnh thua liên tiếp."""
     sync_closed_bots_from_okx()
     conn = sqlite3.connect(DB_FILE)
     row = conn.execute("SELECT COALESCE(SUM(pnl), 0.0) FROM trade_history").fetchone()
+    last3 = conn.execute("SELECT pnl FROM trade_history ORDER BY closed_at DESC LIMIT 3").fetchall()
     conn.close()
-    realized_pnl = round(float(row[0] or 0.0), 2)
 
-    if realized_pnl > 0 and REINVEST_RATIO > 0:
-        bonus_per_bot = (realized_pnl * REINVEST_RATIO) / max(1, max_bots)
+    realized_pnl = round(float(row[0] or 0.0), 2)
+    loss_streak_3 = (len(last3) == 3 and all(float(r[0]) < 0 for r in last3))
+    effective_ratio = 0.0 if loss_streak_3 else REINVEST_RATIO
+
+    if realized_pnl > 0 and effective_ratio > 0:
+        bonus_per_bot = (realized_pnl * effective_ratio) / max(1, max_bots)
         total_cap = min(MAX_BOT_CAPITAL, round(BASE_BOT_CAPITAL + bonus_per_bot, 2))
     else:
         total_cap = BASE_BOT_CAPITAL
 
     grid_cap = round(total_cap * (2.0 / 3.0), 2)
-    return total_cap, grid_cap, realized_pnl, REINVEST_RATIO
+    return total_cap, grid_cap, realized_pnl, effective_ratio

@@ -148,9 +148,13 @@ async def sync_to_pinned_message():
                 )
                 raw_data.append({"id": gid, "s": sym, "m": mode, "mn": min_px, "mx": max_px, "g": grids, "t": created_at, "e": entry_px, "aid": algo_id or ""})
 
-        encoded = base64.urlsafe_b64encode(json.dumps(raw_data, ensure_ascii=False).encode("utf-8")).decode("ascii")
-        lines.append(f"\n<code>SYNC:{encoded}</code>")
+        import pnl_tracker
+        payload_sync = {"bots": raw_data, "auto": AUTO_TRADE_ENABLED, "reinv": pnl_tracker.REINVEST_RATIO}
+        encoded = base64.urlsafe_b64encode(json.dumps(payload_sync, ensure_ascii=False).encode("utf-8")).decode("ascii")
+        auto_lbl = "🟢 BẬT" if AUTO_TRADE_ENABLED else "🔴 TẮT"
+        lines.append(f"\n⚙️ Auto-Trade: <b>{auto_lbl}</b> | Lãi kép: <b>{int(pnl_tracker.REINVEST_RATIO * 100)}%</b>\n<code>SYNC:{encoded}</code>")
         full_text = "\n".join(lines)
+
 
         chat = await tg_app.bot.get_chat(CHAT_ID)
         pinned = chat.pinned_message
@@ -167,8 +171,16 @@ async def restore_from_pinned_message():
         chat = await tg_app.bot.get_chat(CHAT_ID)
         pinned = chat.pinned_message
         if pinned and pinned.text and "SYNC:" in pinned.text:
+            global AUTO_TRADE_ENABLED
+            import pnl_tracker
             encoded = pinned.text.split("SYNC:", 1)[1].strip().splitlines()[0].strip()
-            items = json.loads(base64.urlsafe_b64decode(encoded.encode("ascii")).decode("utf-8"))
+            decoded = json.loads(base64.urlsafe_b64decode(encoded.encode("ascii")).decode("utf-8"))
+            if isinstance(decoded, dict):
+                items = decoded.get("bots") or []
+                AUTO_TRADE_ENABLED = bool(decoded.get("auto", True))
+                pnl_tracker.REINVEST_RATIO = float(decoded.get("reinv", 0.25))
+            else:
+                items = decoded
             if items:
                 conn = sqlite3.connect(DB_FILE)
                 conn.execute("DELETE FROM active_grids")
@@ -176,7 +188,8 @@ async def restore_from_pinned_message():
                     conn.execute("INSERT INTO active_grids (id, symbol, mode, min_px, max_px, grids, created_at, entry_px, status, algo_id) VALUES (?,?,?,?,?,?,?,?,'RUNNING',?)",
                                  (it["id"], it["s"], it["m"], it["mn"], it["mx"], it["g"], it["t"], it.get("e", 0.0), it.get("aid", "")))
                 conn.commit(); conn.close()
-                print(f"✅ Đã khôi phục {len(items)} bot đang chạy từ Tin nhắn Ghim!", flush=True)
+            print(f"✅ Đã khôi phục {len(items)} bot | Auto-Trade: {AUTO_TRADE_ENABLED} | Lãi kép: {int(pnl_tracker.REINVEST_RATIO*100)}%", flush=True)
+
     except Exception as e:
         print(f"Lỗi khôi phục từ tin nhắn ghim: {e}", flush=True)
 
@@ -389,7 +402,53 @@ async def analyze_one_symbol(sym: str, sem: asyncio.Semaphore):
         except Exception as e:
             print(f"Lỗi {sym}: {e}")
             return {"ok": False}
-        
+
+AUTO_TRADE_ENABLED = False  # Mặc định TẮT; bật/tắt nhanh qua lệnh /autotrade on | off
+
+async def _auto_open_grid_bot(full_sym: str, full_mode: str, min_px: float, max_px: float, grids: int, entry_px: float) -> tuple:
+    """Tự động kiểm tra 4 lớp an toàn và mở Bot Lưới trực tiếp trên OKX."""
+    running_now = await asyncio.to_thread(get_running_symbols)
+    if full_sym in running_now:
+        return False, "Đã có bot đang chạy"
+    if len(running_now) >= MAX_ACTIVE_BOTS:
+        return False, f"Đạt trần {MAX_ACTIVE_BOTS}/{MAX_ACTIVE_BOTS} bot"
+    ok_grp, grp_msg = _check_group_quota(full_sym, running_now)
+    if not ok_grp:
+        return False, grp_msg.replace("**", "")
+
+    _, cap_info = get_sector_info(full_sym)
+    _, lev = parse_lev_and_cap(cap_info)
+    dyn_total, sz_usdt, _, _ = await asyncio.to_thread(get_dynamic_bot_capital, MAX_ACTIVE_BOTS)
+
+    tp_px, sl_px = 0.0, 0.0
+    try:
+        raw_1d = await asyncio.to_thread(fetch_okx_data, full_sym, "1D", 120)
+        ind = calculate_indicators(raw_1d)
+        cur_px = await asyncio.to_thread(get_live_price, full_sym, ind["close"])
+        atr_val = ind["atr"]
+        if full_mode == "Long Grid":
+            tp_px, sl_px = float(max_px) * 1.005, max(float(min_px) * 0.98, cur_px - 2.0 * atr_val)
+        elif full_mode == "Short Grid":
+            tp_px, sl_px = float(min_px) * 0.995, min(float(max_px) * 1.02, cur_px + 2.0 * atr_val)
+    except Exception:
+        pass
+
+    use_trail = full_sym.split("-")[0].upper() in TRAILING_ASSETS
+    ok, algo_res = await asyncio.to_thread(
+        start_okx_futures_grid, full_sym, full_mode, float(min_px), float(max_px), int(grids), sz_usdt, lev, tp_px, sl_px, use_trail
+    )
+    if not ok:
+        return False, f"OKX từ chối: {algo_res}"
+
+    conn = sqlite3.connect(DB_FILE); c = conn.cursor()
+    c.execute(
+        "INSERT INTO active_grids (symbol, mode, min_px, max_px, grids, created_at, entry_px, status, algo_id) VALUES (?,?,?,?,?,?,?,'RUNNING',?)",
+        (full_sym, full_mode, float(min_px), float(max_px), int(grids), datetime.now().strftime("%Y-%m-%d %H:%M"), entry_px, algo_res)
+    )
+    gid = c.lastrowid; conn.commit(); conn.close()
+    await sync_to_pinned_message()
+    return True, f"ID `#{gid}` | algoId: `{algo_res}` | Tổng nạp: `{dyn_total}$` (Lưới `{sz_usdt}$` `{lev}x`)"
+
 SENT_SIGNALS_DATE = {}
 
 async def scan_market_job(manual_chat_id=None, manual_thread_id=None):
@@ -426,7 +485,18 @@ async def scan_market_job(manual_chat_id=None, manual_thread_id=None):
                        f"• 1D EMA12/25: `{d['ema12']}`/`{d['ema25']}` | TSI: `{d['tsi']}`/`{d['tsi_sig']}` | ADX: `{d['adx']}`\n"
                        f"• Gợi ý TP/SL: {tp_sl}\n• Vốn gợi ý: `{res['cap_advice']}`\n\nPhân tích:\n{r_txt}")
                 cb = f"O|{sym.replace('-USDT-SWAP', '')}|{next(iter(mode), 'T')}|{res['min_px']}|{res['max_px']}|{res['grids']}|{res['close']}"
-                await send_to_topic(msg, topic_id=THREAD_SIGNAL, reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("✅ Đã mở bot này trên OKX (Lưu theo dõi)", callback_data=cb)]]))
+                if AUTO_TRADE_ENABLED:
+                    ok_auto, auto_note = await _auto_open_grid_bot(sym, mode, res["min_px"], res["max_px"], res["grids"], res["close"])
+                    if ok_auto:
+                        running_syms.add(sym)
+                        gid_str = auto_note.split("`")[1].replace("#", "")
+                        kb_auto = InlineKeyboardMarkup([[InlineKeyboardButton(f"🛑 Đóng Bot #{gid_str} trên OKX", callback_data=f"C|{gid_str}")]])
+                        await send_to_topic(msg + f"\n\n🤖 **TỰ ĐỘNG VÀO LỆNH OKX THÀNH CÔNG:**\n• {auto_note}", topic_id=THREAD_SIGNAL, reply_markup=kb_auto)
+                    else:
+                        await send_to_topic(msg + f"\n\n⚠️ *Bỏ qua tự động vào lệnh ({auto_note})*", topic_id=THREAD_SIGNAL, reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("✅ Mở thủ công bot này", callback_data=cb)]]))
+                else:
+                    await send_to_topic(msg, topic_id=THREAD_SIGNAL, reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("✅ Đã mở bot này trên OKX (Lưu theo dõi)", callback_data=cb)]]))
+
 
         if manual_chat_id:
             if not ranking:
@@ -777,20 +847,37 @@ async def capital_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if pct not in (0, 25, 50):
                 return await update.message.reply_text("⚠️ Chỉ hỗ trợ mức tái đầu tư `0%`, `25%` hoặc `50%` (VD: `/capital 25`).", parse_mode="Markdown")
             pnl_tracker.REINVEST_RATIO = pct / 100.0
+            await sync_to_pinned_message()
         except ValueError:
             return await update.message.reply_text("⚠️ Cú pháp: `/capital 25` (hoặc `0`, `50`).", parse_mode="Markdown")
 
     tot_cap, grid_cap, real_pnl, ratio = get_dynamic_bot_capital(MAX_ACTIVE_BOTS)
     reserve_cap = round(tot_cap - grid_cap, 2)
+    shield_note = "\n🛡️ **ĐANG KÍCH HOẠT KHIÊN PHÒNG THỦ:** Dính `3` lệnh thua liên tiếp ➔ Tạm khóa tái đầu tư về `0%` (150$/bot) cho tới khi có 1 lệnh thắng!" if ratio == 0.0 and pnl_tracker.REINVEST_RATIO > 0 else ""
     msg = (
         f"💰 **QUẢN LÝ VỐN LÃI KÉP TỰ ĐỘNG**\n"
         f"• Tổng lãi ròng đã chốt (OKX): **`{real_pnl:+.2f}$`**\n"
-        f"• Tỷ lệ tái đầu tư lãi kép: **`{int(ratio * 100)}%`** *(Giữ an toàn `{100 - int(ratio * 100)}%` trong ví)*\n"
+        f"• Tỷ lệ tái đầu tư thực tế: **`{int(ratio * 100)}%`** *(Giữ an toàn `{100 - int(ratio * 100)}%` trong ví)*\n"
         f"• Vốn tự động cho mỗi bot mới: **`{tot_cap:.2f}$`**\n"
-        f"   └ Chạy lưới (2/3): **`{grid_cap:.2f}$`** | Quỹ đệm dự trữ (1/3): **`{reserve_cap:.2f}$`**\n\n"
-        f"💡 *Đổi tỷ lệ: `/capital 0` (Vốn cố định 150$) | `/capital 25` | `/capital 50`*"
+        f"   └ Chạy lưới (2/3): **`{grid_cap:.2f}$`** | Quỹ đệm dự trữ (1/3): **`{reserve_cap:.2f}$`**{shield_note}\n\n"
+        f"💡 *Đổi tỷ lệ gốc: `/capital 0` (150$) | `/capital 25` | `/capital 50`*"
     )
     await update.message.reply_text(msg, parse_mode="Markdown")
+
+async def autotrade_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_authorized(update): return
+    global AUTO_TRADE_ENABLED
+    arg = context.args[0].lower() if context.args else ""
+    if arg in ("on", "1", "bat"):
+        AUTO_TRADE_ENABLED = True
+    elif arg in ("off", "0", "tat"):
+        AUTO_TRADE_ENABLED = False
+    await sync_to_pinned_message()   
+    state = "🟢 ĐANG BẬT (Tự động mở bot khi Score >= 85)" if AUTO_TRADE_ENABLED else "🔴 ĐANG TẮT (Chỉ báo tín hiệu, bấm nút mở tay)"
+    await update.message.reply_text(
+        f"🤖 **CHẾ ĐỘ TỰ ĐỘNG VÀO LỆNH (AUTO-TRADE)**\n• Trạng thái: **{state}**\n• Đổi chế độ: `/autotrade on` | `/autotrade off`",
+        parse_mode="Markdown"
+    )
 
 async def main():
     keep_alive()
@@ -798,7 +885,7 @@ async def main():
         ("start", start_command), ("help", help_command), ("status", status_command),
         ("report", report_command), ("setentry", setentry_command), ("grid", grid_command),
         ("backtest", backtest_command), ("list", list_symbols_command),
-        ("add", add_symbol_command), ("remove", remove_symbol_command), ("id", id_command), ("capital", capital_command),
+        ("add", add_symbol_command), ("remove", remove_symbol_command), ("id", id_command), ("capital", capital_command), ("autotrade", autotrade_command),
     ]
 
     for cmd, fn in cmds:
@@ -811,6 +898,7 @@ async def main():
         await tg_app.bot.set_my_commands([
             ("report", "Báo cáo lãi/lỗ & sức khỏe toàn bộ bot ngay"),
             ("status", "Kiểm tra danh sách bot đang chạy & Quét Top 5"),
+            ("autotrade", "Tự Động Vào Lệnh 100%"),
             ("grid", "Phân tích Đa khung + TSI 1 mã (VD: /grid BTC)"),
             ("backtest", "Kiểm chứng lịch sử 2021-2026 trên OKX (VD: /backtest XAU)"),
             ("add", "Thêm nhiều mã (VD: /add NVDA XAU)"),
@@ -819,7 +907,7 @@ async def main():
             ("help", "Xem hướng dẫn sử dụng"),
             ("setentry", "Cập nhật giá vào thật (VD: /setentry 1 6.975)"),
             ("pnl", "Thống kê lãi/lỗ Tuần-Tháng-Năm theo mã"),
-            ("capital", "Tổng lãi ròng"),
+            ("capital", "Quản lý vốn lãi kép tự động & xem lãi ròng"),
         ])
     except Exception:
         pass
