@@ -12,11 +12,11 @@ ASSET_PROFILE = {
     "SOL-USDT-SWAP":  {"tier": 1, "mode": "Trailing Dời biên"},
     "DOGE-USDT-SWAP": {"tier": 1, "mode": "Trailing Dời biên"},
     "AAVE-USDT-SWAP": {"tier": 1, "mode": "Trailing Dời biên"},
-    "XRP-USDT-SWAP":  {"tier": 1, "mode": "Trailing Dời biên"},
     "XLM-USDT-SWAP":  {"tier": 1, "mode": "Trailing Dời biên"},
     "BTC-USDT-SWAP":  {"tier": 1, "mode": "Trailing Dời biên"},
     "ETH-USDT-SWAP":  {"tier": 1, "mode": "Trailing Dời biên"},
     "LINK-USDT-SWAP": {"tier": 1, "mode": "Chốt cứng tại biên"},
+    "XRP-USDT-SWAP":  {"tier": 1, "mode": "Chốt cứng tại biên"},
     "ADA-USDT-SWAP":  {"tier": 1, "mode": "Chốt cứng tại biên"},
     "TRX-USDT-SWAP":  {"tier": 1, "mode": "Chốt cứng tại biên"},
 
@@ -34,9 +34,10 @@ ASSET_PROFILE = {
 
     # CẤP 3: DỰ PHÒNG AN TOÀN (3 mã)
     "BNB-USDT-SWAP":  {"tier": 3, "mode": "Chốt cứng tại biên"},
-    "SEI-USDT-SWAP":  {"tier": 3, "mode": "Trailing Dời biên"},
-    "XAG-USDT-SWAP":  {"tier": 3, "mode": "Trailing Dời biên"},
+    "SEI-USDT-SWAP":  {"tier": 3, "mode": "Chốt cứng tại biên"},
+    "XAG-USDT-SWAP":  {"tier": 3, "mode": "Chốt cứng tại biên"},
 }
+
 
 def get_asset_profile(inst_id: str) -> dict:
     return ASSET_PROFILE.get(inst_id, {"tier": 3, "mode": "Chốt cứng tại biên"})

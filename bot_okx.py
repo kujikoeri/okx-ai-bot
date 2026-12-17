@@ -29,8 +29,7 @@ VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 
 # Danh sách 13 mã tự động BẬT Trailing Dời biên dựa trên Backtest tối ưu
 TRAILING_ASSETS = {
-    "BTC", "ETH", "SOL", "XRP", "DOGE", "XLM",
-    "UNI", "AAVE", "PEPE", "SEI", "XAG", "COIN"
+    "BTC", "ETH", "SOL", "DOGE", "XLM", "UNI", "AAVE", "PEPE", "COIN"
 }
 
 ADMIN_IDS = {575685140}  # <-- Thay bằng User ID Telegram cá nhân của bạn
@@ -62,19 +61,18 @@ def _check_group_quota(new_sym: str, running_syms: set) -> tuple:
 
 
 SECTOR_MAP = {
-    # 1. Crypto & DeFi Trailing Dời biên (10 mã)
+    # 1. Crypto & DeFi Trailing Dời biên (8 mã)
     "BTC": ("₿ Crypto Chủ lực", "150$ | Đòn bẩy 4.0x | 🚀 Trailing"),
     "ETH": ("💎 Crypto Chủ lực", "150$ | Đòn bẩy 3.0x | 🚀 Trailing"),
     "SOL": ("⚡ Crypto Biên độ cao", "150$ | Đòn bẩy 3.0x | 🚀 Trailing"),
-    "XRP": ("🌊 Crypto Thanh khoản lớn", "150$ | Đòn bẩy 3.0x | 🚀 Trailing"),
     "DOGE": ("🐕 Crypto Biên độ cao", "150$ | Đòn bẩy 2.5x | 🚀 Trailing"),
     "XLM": ("✨ Crypto Thanh toán", "150$ | Đòn bẩy 3.0x | 🚀 Trailing"),
     "UNI": ("🦄 DeFi Đầu ngành", "150$ | Đòn bẩy 2.0x | 🚀 Trailing"),
     "AAVE": ("👻 DeFi Lending", "150$ | Đòn bẩy 2.0x | 🚀 Trailing"),
     "PEPE": ("🐸 Meme Thanh khoản lớn", "150$ | Đòn bẩy 2.0x | 🚀 Trailing"),
-    "SEI": ("🌊 Crypto Tốc độ cao", "150$ | Đòn bẩy 2.0x | 🚀 Trailing"),
 
-    # 2. Crypto & Layer-1 Chốt cứng tại biên (8 mã)
+
+    # 2. Crypto & Layer-1 Chốt cứng tại biên (10 mã)
     "AVAX": ("🔺 Crypto Layer-1", "150$ | Đòn bẩy 2.0x | 🛡️ Chốt biên"),
     "BNB": ("🟡 Crypto Hệ sinh thái", "150$ | Đòn bẩy 3.0x | 🛡️ Chốt biên"),
     "ADA": ("🔵 Crypto Layer-1", "150$ | Đòn bẩy 3.0x | 🛡️ Chốt biên"),
@@ -83,10 +81,12 @@ SECTOR_MAP = {
     "DOT": ("🟣 Crypto Đa chuỗi", "150$ | Đòn bẩy 2.0x | 🛡️ Chốt biên"),
     "SUI": ("💧 Crypto Thế hệ mới", "150$ | Đòn bẩy 2.0x | 🛡️ Chốt biên"),
     "NEAR": ("🌐 Crypto AI/Layer-1", "150$ | Đòn bẩy 2.0x | 🛡️ Chốt biên"),
+    "SEI": ("🌊 Crypto Tốc độ cao", "150$ | Đòn bẩy 2.0x | 🛡️ Chốt biên"),
+    "XRP": ("🌊 Crypto Thanh khoản lớn", "150$ | Đòn bẩy 3.0x | 🛡️ Chốt biên"),
 
     # 3. Kim loại quý & Cổ phiếu Mỹ tinh chọn (5 mã)
     "XAU": ("🥇 Vàng Quốc tế", "150$ | Đòn bẩy 10.0x | 🛡️ Chốt biên"),
-    "XAG": ("🥈 Bạc Quốc tế", "150$ | Đòn bẩy 3.0x | 🚀 Trailing"),
+    "XAG": ("🥈 Bạc Quốc tế", "150$ | Đòn bẩy 3.0x | 🛡️ Chốt biên"),
     "MSTR": ("₿ Cổ phiếu Kho bạc BTC", "150$ | Đòn bẩy 2.0x | 🛡️ Chốt biên"),
     "COIN": ("🏦 Cổ phiếu Crypto", "150$ | Đòn bẩy 2.0x | 🚀 Trailing"),
     "NVDA": ("🤖 Cổ phiếu AI/Chip", "150$ | Đòn bẩy 2.5x | 🛡️ Chốt biên"),
@@ -775,18 +775,18 @@ async def daily_health_check(summary_chat_id=None, summary_thread_id=None, silen
                 warns.append(f"🎯 CHẠM ĐÁY BIÊN CHỐT LỜI (`{min_px}`): Đạt mục tiêu lợi nhuận!"); is_tp = True
 
             if entry_px and entry_px > 0 and algo_id and str(algo_id) not in BE_MOVED_BOTS:
-                if mode == "Long Grid" and live_px >= entry_px + 2.0 * data["atr"]:
-                    be_px = _fmt_px(entry_px + 0.15 * data["atr"])
+                if mode == "Long Grid" and live_px >= entry_px + 3.0 * data["atr"]:
+                    be_px = _fmt_px(entry_px)
                     ok_be, be_msg = await asyncio.to_thread(amend_okx_grid_sl, sym, algo_id, be_px)
                     if ok_be:
                         BE_MOVED_BOTS.add(str(algo_id))
-                        warns.append(f"🛡️ **TỰ ĐỘNG KHÓA HÒA VỐN LONG:** Giá vượt +2.0xATR ➔ {be_msg}!")
-                elif mode == "Short Grid" and live_px <= entry_px - 2.0 * data["atr"]:
-                    be_px = _fmt_px(entry_px - 0.15 * data["atr"])
+                        warns.append(f"🛡️ **TỰ ĐỘNG KHÓA HÒA VỐN LONG (+3xATR):** {be_msg}!")
+                elif mode == "Short Grid" and live_px <= entry_px - 3.0 * data["atr"]:
+                    be_px = _fmt_px(entry_px)
                     ok_be, be_msg = await asyncio.to_thread(amend_okx_grid_sl, sym, algo_id, be_px)
                     if ok_be:
                         BE_MOVED_BOTS.add(str(algo_id))
-                        warns.append(f"🛡️ **TỰ ĐỘNG KHÓA HÒA VỐN SHORT:** Giá giảm vượt +2.0xATR ➔ {be_msg}!")
+                        warns.append(f"🛡️ **TỰ ĐỘNG KHÓA HÒA VỐN SHORT (+3xATR):** {be_msg}!")
 
             if (is_danger or is_tp) and algo_id:
                 ok_stop, stop_note = await asyncio.to_thread(stop_okx_futures_grid, sym, algo_id)

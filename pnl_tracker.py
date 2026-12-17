@@ -153,7 +153,12 @@ async def pnl_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if arg not in ("w", "m", "y", "all"):
         arg = "all"
     report = await asyncio.to_thread(build_pnl_report, arg)
-    await update.message.reply_text(report, parse_mode="Markdown")
+    await context.bot.send_message(
+        chat_id=GROUP_CHAT_ID,
+        message_thread_id=PNL_TOPIC_ID,
+        text=report,
+        parse_mode="Markdown"
+    )
 
 REINVEST_RATIO = 0.25  # Mặc định tái đầu tư 25% lãi ròng (giữ 75% an toàn trong ví)
 BASE_BOT_CAPITAL = 150.0

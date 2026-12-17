@@ -129,11 +129,9 @@ def start_okx_futures_grid(
 
     # Danh sách 13 mã tối ưu chế độ Trailing Dời biên (đồng bộ 24 mã chuẩn)
     TRAILING_SYMBOLS = {
-        "BTC-USDT-SWAP", "ETH-USDT-SWAP", "SOL-USDT-SWAP", "XRP-USDT-SWAP",
-        "DOGE-USDT-SWAP", "XLM-USDT-SWAP", "UNI-USDT-SWAP", "AAVE-USDT-SWAP",
-        "PEPE-USDT-SWAP", "SEI-USDT-SWAP", "XAG-USDT-SWAP", "COIN-USDT-SWAP"
+        "BTC-USDT-SWAP", "ETH-USDT-SWAP", "SOL-USDT-SWAP", "DOGE-USDT-SWAP",
+        "XLM-USDT-SWAP", "UNI-USDT-SWAP", "AAVE-USDT-SWAP", "PEPE-USDT-SWAP", "COIN-USDT-SWAP"
     }
-
 
     use_trailing = inst_id.upper() in TRAILING_SYMBOLS
 
