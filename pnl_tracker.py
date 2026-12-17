@@ -161,7 +161,7 @@ MAX_BOT_CAPITAL = 2000.0
 
 def get_dynamic_bot_capital(max_bots: int = 6) -> tuple:
     """Tính vốn động (Tổng nạp & Vốn lưới 2/3) dựa trên lãi ròng thực tế đã chốt."""
-    init_pnl_table()
+    sync_closed_bots_from_okx()
     conn = sqlite3.connect(DB_FILE)
     row = conn.execute("SELECT COALESCE(SUM(pnl), 0.0) FROM trade_history").fetchone()
     conn.close()
