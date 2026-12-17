@@ -127,13 +127,14 @@ def start_okx_futures_grid(
 
     # 2B. CHẾ ĐỘ TÀI KHOẢN THẬT (OKX_DEMO_MODE=0): Mở Bot Lưới + gắn sẵn TP/SL cứng lên sàn OKX
 
-    # Danh sách 15 mã tối ưu chế độ Trailing Dời biên (từ Backtest 6 năm)
+    # Danh sách 13 mã tối ưu chế độ Trailing Dời biên (đồng bộ 24 mã chuẩn)
     TRAILING_SYMBOLS = {
-        "BTC-USDT-SWAP", "SOL-USDT-SWAP", "XRP-USDT-SWAP", "DOGE-USDT-SWAP",
-        "XLM-USDT-SWAP", "AVAX-USDT-SWAP", "UNI-USDT-SWAP", "AAVE-USDT-SWAP",
-        "ATOM-USDT-SWAP", "PEPE-USDT-SWAP", "SEI-USDT-SWAP",
-        "XAU-USDT-SWAP", "XAG-USDT-SWAP", "COIN-USDT-SWAP", "META-USDT-SWAP"
+        "BTC-USDT-SWAP", "ETH-USDT-SWAP", "SOL-USDT-SWAP", "XRP-USDT-SWAP",
+        "DOGE-USDT-SWAP", "XLM-USDT-SWAP", "UNI-USDT-SWAP", "AAVE-USDT-SWAP",
+        "PEPE-USDT-SWAP", "SEI-USDT-SWAP", "XAG-USDT-SWAP", "COIN-USDT-SWAP"
     }
+
+
     use_trailing = inst_id.upper() in TRAILING_SYMBOLS
 
     # Tự động điều chỉnh số lưới (grids) theo minSz thực tế của sàn OKX (tránh lỗi 51340)

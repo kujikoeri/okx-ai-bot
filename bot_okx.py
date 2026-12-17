@@ -11,12 +11,11 @@ from http.server import HTTPServer, BaseHTTPRequestHandler
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
-from indicators import fetch_okx_data, calculate_indicators, evaluate_grid_signal
 from okx_favorites import get_okx_favorites, add_favorites, remove_favorites
 from backtest_engine import run_telegram_backtest
 from okx_grid_trader import start_okx_futures_grid, stop_okx_futures_grid, parse_lev_and_cap, get_okx_running_bots_pnl
 from pnl_tracker import init_pnl_table, pnl_command, build_pnl_report, PNL_TOPIC_ID
-
+from indicators import fetch_okx_data, calculate_indicators, evaluate_grid_signal, get_asset_profile
 
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
 CHAT_ID = os.environ.get("CHAT_ID", "")
@@ -28,12 +27,12 @@ DB_FILE = "okx_ai_grid.db"
 TIMEFRAME = "1D"
 VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 
-# Danh sách 12 mã tự động BẬT Trailing Dời biên (moveUp / moveDown) dựa trên Backtest 6 năm
-# Các mã còn lại sẽ tự động CHỐT CỨNG tại biên trên/dưới
+# Danh sách 13 mã tự động BẬT Trailing Dời biên dựa trên Backtest tối ưu
 TRAILING_ASSETS = {
-    "BTC", "SOL", "XRP", "DOGE", "XLM", "AVAX", "UNI", "AAVE",
-    "ATOM", "PEPE", "SEI", "XAU", "XAG", "COIN", "META"
+    "BTC", "ETH", "SOL", "XRP", "DOGE", "XLM",
+    "UNI", "AAVE", "PEPE", "SEI", "XAG", "COIN"
 }
+
 ADMIN_IDS = {575685140}  # <-- Thay bằng User ID Telegram cá nhân của bạn
 
 def is_authorized(update: Update) -> bool:
@@ -43,37 +42,33 @@ def is_authorized(update: Update) -> bool:
 MAX_ACTIVE_BOTS = 6  # Giới hạn tối đa 6 bot chạy đồng thời trên OKX (6 x 150$ = 900$)
 
 SECTOR_MAP = {
-    # 1. Nhóm Crypto & DeFi Bật Trailing Dời biên (11 mã)
+    # 1. Crypto & DeFi Trailing Dời biên (10 mã)
     "BTC": ("₿ Crypto Chủ lực", "150$ | Đòn bẩy 4.0x | 🚀 Trailing"),
+    "ETH": ("💎 Crypto Chủ lực", "150$ | Đòn bẩy 3.0x | 🚀 Trailing"),
     "SOL": ("⚡ Crypto Biên độ cao", "150$ | Đòn bẩy 3.0x | 🚀 Trailing"),
     "XRP": ("🌊 Crypto Thanh khoản lớn", "150$ | Đòn bẩy 3.0x | 🚀 Trailing"),
     "DOGE": ("🐕 Crypto Biên độ cao", "150$ | Đòn bẩy 2.5x | 🚀 Trailing"),
     "XLM": ("✨ Crypto Thanh toán", "150$ | Đòn bẩy 3.0x | 🚀 Trailing"),
-    "AVAX": ("🔺 Crypto Layer-1", "150$ | Đòn bẩy 2.0x | 🚀 Trailing"),
     "UNI": ("🦄 DeFi Đầu ngành", "150$ | Đòn bẩy 2.0x | 🚀 Trailing"),
     "AAVE": ("👻 DeFi Lending", "150$ | Đòn bẩy 2.0x | 🚀 Trailing"),
-    "ATOM": ("⚛️ Crypto Hệ sinh thái", "150$ | Đòn bẩy 2.0x | 🚀 Trailing"),
     "PEPE": ("🐸 Meme Thanh khoản lớn", "150$ | Đòn bẩy 2.0x | 🚀 Trailing"),
     "SEI": ("🌊 Crypto Tốc độ cao", "150$ | Đòn bẩy 2.0x | 🚀 Trailing"),
 
-    # 2. Nhóm Crypto & Layer-1 Chốt cứng tại biên (9 mã)
-    "ETH": ("💎 Crypto Chủ lực", "150$ | Đòn bẩy 3.0x | 🛡️ Chốt biên"),
+    # 2. Crypto & Layer-1 Chốt cứng tại biên (8 mã)
+    "AVAX": ("🔺 Crypto Layer-1", "150$ | Đòn bẩy 2.0x | 🛡️ Chốt biên"),
     "BNB": ("🟡 Crypto Hệ sinh thái", "150$ | Đòn bẩy 3.0x | 🛡️ Chốt biên"),
     "ADA": ("🔵 Crypto Layer-1", "150$ | Đòn bẩy 3.0x | 🛡️ Chốt biên"),
     "LINK": ("🔗 Crypto Oracle", "150$ | Đòn bẩy 3.0x | 🛡️ Chốt biên"),
     "TRX": ("⚡ Crypto Ổn định cao", "150$ | Đòn bẩy 3.5x | 🛡️ Chốt biên"),
     "DOT": ("🟣 Crypto Đa chuỗi", "150$ | Đòn bẩy 2.0x | 🛡️ Chốt biên"),
-    "LTC": ("🥈 Crypto Lâu đời", "150$ | Đòn bẩy 2.5x | 🛡️ Chốt biên"),
     "SUI": ("💧 Crypto Thế hệ mới", "150$ | Đòn bẩy 2.0x | 🛡️ Chốt biên"),
     "NEAR": ("🌐 Crypto AI/Layer-1", "150$ | Đòn bẩy 2.0x | 🛡️ Chốt biên"),
 
-    # 3. Nhóm Hàng hóa & Cổ phiếu Mỹ tinh chọn (8 mã)
-    "XAU": ("🥇 Vàng Quốc tế", "150$ | Đòn bẩy 10.0x | 🚀 Trailing"),
+    # 3. Kim loại quý & Cổ phiếu Mỹ tinh chọn (5 mã)
+    "XAU": ("🥇 Vàng Quốc tế", "150$ | Đòn bẩy 10.0x | 🛡️ Chốt biên"),
     "XAG": ("🥈 Bạc Quốc tế", "150$ | Đòn bẩy 3.0x | 🚀 Trailing"),
     "MSTR": ("₿ Cổ phiếu Kho bạc BTC", "150$ | Đòn bẩy 2.0x | 🛡️ Chốt biên"),
     "COIN": ("🏦 Cổ phiếu Crypto", "150$ | Đòn bẩy 2.0x | 🚀 Trailing"),
-    "META": ("🌐 Cổ phiếu Công nghệ", "150$ | Đòn bẩy 2.5x | 🚀 Trailing"),
-    "AMD": ("💻 Cổ phiếu Bán dẫn", "150$ | Đòn bẩy 2.5x | 🛡️ Chốt biên"),
     "NVDA": ("🤖 Cổ phiếu AI/Chip", "150$ | Đòn bẩy 2.5x | 🛡️ Chốt biên"),
 }
 
@@ -355,7 +350,6 @@ def get_live_price(inst_id: str, fallback_px: float = 0.0) -> float:
         print(f"Lỗi get_live_price {inst_id}: {e}", flush=True)
     return fallback_px
 
-
 async def analyze_one_symbol(sym: str, sem: asyncio.Semaphore):
     async with sem:
         try:
@@ -385,12 +379,20 @@ async def scan_market_job(manual_chat_id=None, manual_thread_id=None):
         running_syms = get_running_symbols()
         sem = asyncio.Semaphore(4)
         results = await asyncio.gather(*[analyze_one_symbol(sym, sem) for sym in symbols])
+
+        valid_res = [r for r in results if r.get("ok")]
+        # Sắp xếp ưu tiên: Cấp độ (1 -> 2 -> 3) trước, sau đó tới Điểm số cao -> thấp
+        valid_res.sort(key=lambda r: (get_asset_profile(r["sym"])["tier"], -r["score"]))
+
         ranking = []
-        for res in results:
-            if not res.get("ok"):
-                continue
+        tier_labels = {1: "🥇 Cấp 1 (Chủ lực)", 2: "🥈 Cấp 2 (Bổ trợ)", 3: "🥉 Cấp 3 (Dự phòng)"}
+
+        for res in valid_res:
             score, sym, mode, d = res["score"], res["sym"], res["mode"], res["data"]
-            ranking.append((score, sym, res["sector"], mode, res["close"], res["min_px"], res["max_px"], res["grids"]))
+            prof = get_asset_profile(sym)
+            t_label = tier_labels[prof["tier"]]
+            ranking.append((prof["tier"], -score, score, sym, res["sector"], mode, res["close"], res["min_px"], res["max_px"], res["grids"], t_label))
+
             if score >= 85 and sym not in running_syms:
                 today_str = datetime.now(VN_TZ).strftime("%Y-%m-%d")
                 if SENT_SIGNALS_DATE.get(sym) == today_str:
@@ -399,20 +401,22 @@ async def scan_market_job(manual_chat_id=None, manual_thread_id=None):
                 r_txt = "\n".join([f"  - {r}" for r in res["reasons"]])
                 tp_sl = get_tp_sl_text(mode, res["close"], res["atr"], res["min_px"], res["max_px"])
                 msg = (f"🟢 **TÍN HIỆU MỞ BOT ĐA KHUNG**\n• Cặp: `{sym}` | Điểm: **{score}/100** ({res['sector']})\n"
+                       f"• Phân hạng: **{t_label}** | ⚙️ Chuẩn: **{prof['mode']}**\n"
                        f"• Chế độ: **{mode}** | Giá: `{res['close']}`\n• Biên độ: `{res['min_px']}` ➔ `{res['max_px']}` ({res['grids']} lưới)\n"
                        f"• 1D EMA12/25: `{d['ema12']}`/`{d['ema25']}` | TSI: `{d['tsi']}`/`{d['tsi_sig']}` | ADX: `{d['adx']}`\n"
                        f"• Gợi ý TP/SL: {tp_sl}\n• Vốn gợi ý: `{res['cap_advice']}`\n\nPhân tích:\n{r_txt}")
                 cb = f"O|{sym.replace('-USDT-SWAP', '')}|{next(iter(mode), 'T')}|{res['min_px']}|{res['max_px']}|{res['grids']}|{res['close']}"
                 await send_to_topic(msg, topic_id=THREAD_SIGNAL, reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("✅ Đã mở bot này trên OKX (Lưu theo dõi)", callback_data=cb)]]))
+
         if manual_chat_id:
             if not ranking:
                 return await tg_app.bot.send_message(chat_id=manual_chat_id, message_thread_id=manual_thread_id, text="⚠️ Không tải được dữ liệu từ OKX (Kiểm tra lại danh sách /list).")
-            ranking.sort(reverse=True)
-            top_lines = ["🏆 **TOP 5 ĐIỂM ĐA KHUNG:**\n"]
-            for sc, sy, sec, md, px, mn, mx, gr in ranking[:5]:
+            ranking.sort()
+            top_lines = ["🏆 **TOP 5 ƯU TIÊN ĐA KHUNG (CẤP 1 ➔ 3):**\n"]
+            for _, _, sc, sy, sec, md, px, mn, mx, gr, t_lbl in ranking[:5]:
                 icon = "🟢" if sc >= 85 else "🟡"
                 run_tag = " 📌*(Đang chạy)*" if sy in running_syms else ""
-                top_lines.append(f"{icon} `{sy}` ({sec}): **{sc}/100** ({md}){run_tag}\n   └ Giá: `{px}` | Biên: `{mn}` - `{mx}` ({gr} lưới)")
+                top_lines.append(f"{icon} `{sy}` — {t_lbl}: **{sc}/100** ({md}){run_tag}\n   └ Giá: `{px}` | Biên: `{mn}` - `{mx}` ({gr} lưới)")
             await tg_app.bot.send_message(chat_id=manual_chat_id, message_thread_id=manual_thread_id, text="\n".join(top_lines), parse_mode="Markdown")
     except Exception as e:
         print(f"❌ Lỗi scan_market_job: {e}", flush=True)
@@ -720,7 +724,7 @@ async def main():
 
     for cmd, fn in cmds:
         tg_app.add_handler(CommandHandler(cmd, fn))
-        tg_app.add_handler(CommandHandler("pnl", pnl_command))
+    tg_app.add_handler(CommandHandler("pnl", pnl_command))
     tg_app.add_handler(CallbackQueryHandler(button_callback))
 
     await tg_app.initialize(); await restore_from_pinned_message(); await sync_to_pinned_message()
