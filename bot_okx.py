@@ -38,12 +38,15 @@ def is_authorized(update: Update) -> bool:
     user = update.effective_user
     return bool(user and user.id in ADMIN_IDS)
 
-MAX_ACTIVE_BOTS = 6  # Giới hạn tối đa 6 bot chạy đồng thời trên OKX (6 x 150$ = 900$)
+MAX_ACTIVE_BOTS = 13  # 10 bot hiện tại + 3 bot tự động mới dùng 450$ (trong 530$ khả dụng)
+MANUAL_ONLY_SYMBOLS = {"BTC-USDT-SWAP", "ETH-USDT-SWAP"}  # Vẫn báo Telegram, không tự mở lệnh
+
 GROUP_LIMITS = {
-    "CRYPTO_CORE": (3, {"BTC", "ETH", "SOL", "XRP", "ADA", "TRX", "BNB", "AVAX", "DOT", "SUI", "NEAR", "XLM", "LINK"}),
+    "CRYPTO_CORE": (7, {"BTC", "ETH", "SOL", "XRP", "ADA", "TRX", "BNB", "AVAX", "DOT", "SUI", "NEAR", "XLM", "LINK"}),
     "DEFI_MEME":   (2, {"UNI", "AAVE", "PEPE", "DOGE", "SEI"}),
-    "MACRO_US":    (2, {"XAU", "XAG", "MSTR", "COIN", "NVDA"}),
+    "MACRO_US":    (3, {"XAU", "XAG", "MSTR", "COIN", "NVDA"}),
 }
+
 GROUP_NAMES = {
     "CRYPTO_CORE": "Crypto Nền tảng & Layer-1",
     "DEFI_MEME":   "DeFi & Meme Biến động cao",
@@ -486,7 +489,11 @@ async def scan_market_job(manual_chat_id=None, manual_thread_id=None):
                        f"• Gợi ý TP/SL: {tp_sl}\n• Vốn gợi ý: `{res['cap_advice']}`\n\nPhân tích:\n{r_txt}")
                 cb = f"O|{sym.replace('-USDT-SWAP', '')}|{next(iter(mode), 'T')}|{res['min_px']}|{res['max_px']}|{res['grids']}|{res['close']}"
                 if AUTO_TRADE_ENABLED:
+                    if sym in MANUAL_ONLY_SYMBOLS:
+                        await send_to_topic(msg + "\n\n🔒 **Mã quản lý thủ công (Neutral)** — Không tự vào lệnh", topic_id=THREAD_SIGNAL, reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🤖 Mở thủ công bot này", callback_data=cb)]]))
+                        continue
                     ok_auto, auto_note = await _auto_open_grid_bot(sym, mode, res["min_px"], res["max_px"], res["grids"], res["close"])
+
                     if ok_auto:
                         running_syms.add(sym)
                         gid_str = auto_note.split("`")[1].replace("#", "")
