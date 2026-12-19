@@ -38,13 +38,13 @@ def is_authorized(update: Update) -> bool:
     user = update.effective_user
     return bool(user and user.id in ADMIN_IDS)
 
-MAX_ACTIVE_BOTS = 13  # 10 bot hiện tại + 3 bot tự động mới dùng 450$ (trong 530$ khả dụng)
+MAX_ACTIVE_BOTS = 11  # 5 bot thủ công cũ + 1 bot NEAR + tối đa 5 bot tự động mới (750$ / ~860$ rảnh)
 MANUAL_ONLY_SYMBOLS = {"BTC-USDT-SWAP", "ETH-USDT-SWAP"}  # Vẫn báo Telegram, không tự mở lệnh
 
 GROUP_LIMITS = {
-    "CRYPTO_CORE": (7, {"BTC", "ETH", "SOL", "XRP", "ADA", "TRX", "BNB", "AVAX", "DOT", "SUI", "NEAR", "XLM", "LINK"}),
+    "CRYPTO_CORE": (6, {"BTC", "ETH", "SOL", "XRP", "ADA", "TRX", "BNB", "AVAX", "DOT", "SUI", "NEAR", "XLM", "LINK"}),
     "DEFI_MEME":   (2, {"UNI", "AAVE", "PEPE", "DOGE", "SEI"}),
-    "MACRO_US":    (3, {"XAU", "XAG", "MSTR", "COIN", "NVDA"}),
+    "MACRO_US":    (2, {"XAU", "XAG", "MSTR", "COIN", "NVDA"}),
 }
 
 GROUP_NAMES = {
@@ -253,15 +253,14 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_authorized(update): return
     txt = (
         "📖 **TRỢ LÝ BOT LƯỚI ĐA KHUNG**\n\n"
-        "• `/status` — Xem bot đang chạy & Quét Top 5 Đa khung.\n"
-        "• `/report` — Kiểm tra sức khỏe & lãi/lỗ tạm tính các bot đang chạy.\n"
-        "• `/grid <MÃ>` — Phân tích `1W - 3D - 1D` & mở bot 1 chạm (VD: `/grid BTC`).\n"
-        "• `/backtest <MÃ>` — Chạy kiểm chứng lịch sử 2021–2026 trên OKX (VD: `/backtest XAU`).\n"
-        "• `/pnl` — Thống kê lãi/lỗ tổng hợp theo từng tài sản.\n"
-        "• `/pnl w` | `/pnl m` | `/pnl y` — Thống kê PnL theo Tuần / Tháng / Năm.\n"
-        "• `/add <MÃ1> <MÃ2>...` — Thêm nhiều mã (VD: `/add NVDA XAU`).\n"
-        "• `/remove <MÃ1> <MÃ2>...` — Xóa bớt mã (VD: `/remove TSLA META`).\n"
-        "• `/list` — Xem toàn bộ danh sách mã đang tự động quét."
+        "• `/scan` — Quét tìm kèo mới & Top 5 Đa khung ➔ *Topic Tín hiệu*.\n"
+        "• `/report` — Kiểm tra sức khỏe & lãi/lỗ bot đang chạy ➔ *Topic Báo cáo*.\n"
+        "• `/grid <MÃ>` — Phân tích `1W - 3D - 1D` & mở bot 1 chạm ➔ *Topic Tín hiệu*.\n"
+        "• `/backtest <MÃ>` — Kiểm chứng lịch sử 2021–2026 trên OKX ➔ *Topic Tín hiệu*.\n"
+        "• `/pnl` (`w` | `m` | `y`) — Thống kê lãi/lỗ Tuần/Tháng/Năm ➔ *Topic Thống kê*.\n"
+        "• `/capital [0|25|50]` — Xem/đổi vốn lãi kép tự động ➔ *Topic Báo cáo*.\n"
+        "• `/autotrade [on|off]` — Bật/tắt tự động vào lệnh ➔ *Topic Báo cáo*.\n"
+        "• `/add <MÃ1> <MÃ2>...` | `/remove <MÃ1>...` | `/list` — Quản lý danh sách mã."
     )
     await update.message.reply_text(txt, parse_mode="Markdown")
 
@@ -271,37 +270,28 @@ async def id_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     tid = getattr(update.effective_message, "message_thread_id", None)
     await update.message.reply_text(f"📌 CHAT_ID: `{cid}`\n🧵 THREAD_ID: `{tid}`", parse_mode="Markdown")
 
-async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    conn = sqlite3.connect(DB_FILE)
-    bots = conn.execute("SELECT id, symbol, mode, min_px, max_px, grids, created_at, entry_px FROM active_grids WHERE status = 'RUNNING'").fetchall()
-    conn.close()
-    if not bots:
-        kb = [[InlineKeyboardButton("⚡ Quét Đa khung ngay", callback_data="SCAN_NOW")]]
-        return await update.message.reply_text("📭 **CHƯA CÓ BOT NÀO ĐANG THEO DÕI.**", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
 
-    await update.message.reply_text(f"📋 **DANH SÁCH {len(bots)} BOT ĐANG THEO DÕI:**", parse_mode="Markdown")
-    for gid, sym, mode, min_px, max_px, grids, created_at, entry_px in bots:
-        try:
-            data = calculate_indicators(await asyncio.to_thread(fetch_okx_data, sym, TIMEFRAME))
-            pos_pct = round((data["close"] - min_px) / (max_px - min_px) * 100, 1)
-            entry_info = f" | Vào: `{entry_px}`" if entry_px else ""
-            info = (f"🔹 **Bot #{gid} — `{sym}`** ({get_sector_info(sym)[0]})\n• {mode} ({grids} lưới): `{min_px}` ➔ `{max_px}`{entry_info}\n"
-                    f"• Giá: `{data['close']}` (Vị trí: **{pos_pct}%**) | TSI: `{data['tsi']}`/`{data['tsi_sig']}` | ADX: `{data['adx']}`")
-            kb = [[InlineKeyboardButton(f"🛑 Đánh dấu đã đóng Bot #{gid}", callback_data=f"C|{gid}")]]
-            await update.message.reply_text(info, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
-        except Exception as e:
-            await update.message.reply_text(f"⚠️ Lỗi tải Bot #{gid} ({sym}): {e}")
-    await update.message.reply_text("Quét tìm cơ hội mới?", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⚡ Quét Đa khung ngay", callback_data="SCAN_NOW")]]))
+async def scan_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_authorized(update): return
+    try: await update.message.delete()
+    except Exception: pass
+    await send_to_topic("⚡ Đang quét Đa khung toàn bộ danh sách (vui lòng chờ ~5 giây)...", topic_id=THREAD_SIGNAL)
+    asyncio.create_task(scan_market_job(manual_chat_id=CHAT_ID, manual_thread_id=THREAD_SIGNAL))
+
 
 async def grid_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_authorized(update): return
     first_arg = next(iter(context.args or []), "")
     if not first_arg:
         return await update.message.reply_text("⚠️ Nhập tên mã. Ví dụ: `/grid BTC`", parse_mode="Markdown")
+    try: await update.message.delete()
+    except Exception: pass
+
     raw_sym = first_arg.upper().strip()
     sym = raw_sym if raw_sym.endswith("-USDT-SWAP") else f"{raw_sym}-USDT-SWAP"
     sector_name, cap_advice = get_sector_info(sym)
 
-    wait_msg = await update.message.reply_text(f"⏳ Đang phân tích Đa khung cho `{sym}`...", parse_mode="Markdown")
+    wait_msg = await send_to_topic(f"⏳ Đang phân tích Đa khung cho `{sym}`...", topic_id=THREAD_SIGNAL)
     try:
         raw_1d, raw_3d, raw_1w = await asyncio.gather(
             asyncio.to_thread(fetch_okx_data, sym, "1D", 120),
@@ -324,18 +314,24 @@ async def grid_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except Exception as e:
         await wait_msg.edit_text(text=f"❌ Lỗi dữ liệu `{sym}`: {e}", parse_mode="Markdown")
 
+
 async def backtest_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_authorized(update): return
     first_arg = next(iter(context.args or []), "")
     if not first_arg:
         return await update.message.reply_text("⚠️ Nhập tên mã cần kiểm tra. Ví dụ: `/backtest BTC` hoặc `/backtest XAU`", parse_mode="Markdown")
+    try: await update.message.delete()
+    except Exception: pass
+
     sym = first_arg.upper().strip()
     _, cap_info = get_sector_info(sym.replace("-USDT-SWAP", ""))
-    wait_msg = await update.message.reply_text(f"⏳ Đang tải nến lịch sử OKX (2021–2026) và chạy backtest cho **{sym}**...", parse_mode="Markdown")
+    wait_msg = await send_to_topic(f"⏳ Đang tải nến lịch sử OKX (2021–2026) và chạy backtest cho **{sym}**...", topic_id=THREAD_SIGNAL)
     try:
         report = await asyncio.to_thread(run_telegram_backtest, sym, cap_info)
         await wait_msg.edit_text(text=report, parse_mode="Markdown")
     except Exception as e:
         await wait_msg.edit_text(text=f"❌ Lỗi chạy backtest `{sym}`: {e}", parse_mode="Markdown")
+
 
 async def add_symbol_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args:
@@ -694,14 +690,18 @@ async def setentry_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("⚠️ ID phải là số nguyên và Giá vào phải là số (VD: `/setentry 1 6.975`).", parse_mode="Markdown")
 
 async def report_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_authorized(update): return
+    try: await update.message.delete()
+    except Exception: pass
+
     conn = sqlite3.connect(DB_FILE)
     count = conn.execute("SELECT COUNT(*) FROM active_grids WHERE status = 'RUNNING'").fetchone()[0]
     conn.close()
     if count == 0:
-        return await update.message.reply_text("📭 Hiện chưa có bot nào đang mở để báo cáo.")
-    await update.message.reply_text(f"⏳ Đang tổng hợp tình hình & lãi/lỗ cho **{count} bot**...", parse_mode="Markdown")
-    tid = getattr(update.effective_message, "message_thread_id", None)
-    asyncio.create_task(daily_health_check(summary_chat_id=update.effective_chat.id, summary_thread_id=None if tid == 1 else tid))
+        return await send_to_topic("📭 Hiện chưa có bot nào đang mở để báo cáo.", topic_id=THREAD_REPORT)
+    await send_to_topic(f"⏳ Đang tổng hợp tình hình & lãi/lỗ cho **{count} bot**...", topic_id=THREAD_REPORT)
+    asyncio.create_task(daily_health_check(summary_chat_id=CHAT_ID, summary_thread_id=THREAD_REPORT))
+
 
 BE_MOVED_BOTS = set()
 async def daily_health_check(summary_chat_id=None, summary_thread_id=None, silent_ok=False):
@@ -844,16 +844,18 @@ async def daily_health_check(summary_chat_id=None, summary_thread_id=None, silen
 
 async def capital_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_authorized(update): return
+    try: await update.message.delete()
+    except Exception: pass
     import pnl_tracker
     if context.args:
         try:
             pct = float(context.args[0].replace("%", ""))
             if pct not in (0, 25, 50):
-                return await update.message.reply_text("⚠️ Chỉ hỗ trợ mức tái đầu tư `0%`, `25%` hoặc `50%` (VD: `/capital 25`).", parse_mode="Markdown")
+                return await send_to_topic("⚠️ Chỉ hỗ trợ mức tái đầu tư `0%`, `25%` hoặc `50%` (VD: `/capital 25`).", topic_id=THREAD_REPORT)
             pnl_tracker.REINVEST_RATIO = pct / 100.0
             await sync_to_pinned_message()
         except ValueError:
-            return await update.message.reply_text("⚠️ Cú pháp: `/capital 25` (hoặc `0`, `50`).", parse_mode="Markdown")
+            return await send_to_topic("⚠️ Cú pháp: `/capital 25` (hoặc `0`, `50`).", topic_id=THREAD_REPORT)
 
     tot_cap, grid_cap, real_pnl, ratio = get_dynamic_bot_capital(MAX_ACTIVE_BOTS)
     reserve_cap = round(tot_cap - grid_cap, 2)
@@ -866,52 +868,64 @@ async def capital_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"   └ Chạy lưới (2/3): **`{grid_cap:.2f}$`** | Quỹ đệm dự trữ (1/3): **`{reserve_cap:.2f}$`**{shield_note}\n\n"
         f"💡 *Đổi tỷ lệ gốc: `/capital 0` (150$) | `/capital 25` | `/capital 50`*"
     )
-    await update.message.reply_text(msg, parse_mode="Markdown")
+    await send_to_topic(msg, topic_id=THREAD_REPORT)
+
 
 async def autotrade_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_authorized(update): return
+    try: await update.message.delete()
+    except Exception: pass
     global AUTO_TRADE_ENABLED
     arg = context.args[0].lower() if context.args else ""
     if arg in ("on", "1", "bat"):
         AUTO_TRADE_ENABLED = True
     elif arg in ("off", "0", "tat"):
         AUTO_TRADE_ENABLED = False
-    await sync_to_pinned_message()   
+    await sync_to_pinned_message()
     state = "🟢 ĐANG BẬT (Tự động mở bot khi Score >= 85)" if AUTO_TRADE_ENABLED else "🔴 ĐANG TẮT (Chỉ báo tín hiệu, bấm nút mở tay)"
-    await update.message.reply_text(
+    await send_to_topic(
         f"🤖 **CHẾ ĐỘ TỰ ĐỘNG VÀO LỆNH (AUTO-TRADE)**\n• Trạng thái: **{state}**\n• Đổi chế độ: `/autotrade on` | `/autotrade off`",
-        parse_mode="Markdown"
+        topic_id=THREAD_REPORT
     )
+
+async def routed_pnl_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_authorized(update): return
+    try: await update.message.delete()
+    except Exception: pass
+    period = context.args[0] if context.args else None
+    report = await asyncio.to_thread(build_pnl_report, period)
+    await send_to_topic(report, topic_id=PNL_TOPIC_ID)
 
 async def main():
     keep_alive()
     cmds = [
-        ("start", start_command), ("help", help_command), ("status", status_command),
+        ("start", start_command), ("help", help_command), ("scan", scan_command),
         ("report", report_command), ("setentry", setentry_command), ("grid", grid_command),
         ("backtest", backtest_command), ("list", list_symbols_command),
-        ("add", add_symbol_command), ("remove", remove_symbol_command), ("id", id_command), ("capital", capital_command), ("autotrade", autotrade_command),
+        ("add", add_symbol_command), ("remove", remove_symbol_command), ("id", id_command),
+        ("capital", capital_command), ("autotrade", autotrade_command),
     ]
 
     for cmd, fn in cmds:
         tg_app.add_handler(CommandHandler(cmd, fn))
-    tg_app.add_handler(CommandHandler("pnl", pnl_command))
+    tg_app.add_handler(CommandHandler("pnl", routed_pnl_command))
     tg_app.add_handler(CallbackQueryHandler(button_callback))
 
     await tg_app.initialize(); await restore_from_pinned_message(); await sync_to_pinned_message()
     try:
         await tg_app.bot.set_my_commands([
             ("report", "Báo cáo lãi/lỗ & sức khỏe toàn bộ bot ngay"),
-            ("status", "Kiểm tra danh sách bot đang chạy & Quét Top 5"),
-            ("autotrade", "Tự Động Vào Lệnh 100%"),
+            ("scan", "Quét tìm kèo mới & Top 5 Đa khung"),
+            ("pnl", "Thống kê lãi/lỗ Tuần-Tháng-Năm theo mã"),
             ("grid", "Phân tích Đa khung + TSI 1 mã (VD: /grid BTC)"),
             ("backtest", "Kiểm chứng lịch sử 2021-2026 trên OKX (VD: /backtest XAU)"),
+            ("capital", "Quản lý vốn lãi kép tự động & xem lãi ròng"),
+            ("autotrade", "Bật/Tắt Tự Động Vào Lệnh 100%"),
             ("add", "Thêm nhiều mã (VD: /add NVDA XAU)"),
             ("remove", "Xóa bớt mã (VD: /remove TSLA META)"),
             ("list", "Xem danh sách mã đang theo dõi"),
-            ("help", "Xem hướng dẫn sử dụng"),
             ("setentry", "Cập nhật giá vào thật (VD: /setentry 1 6.975)"),
-            ("pnl", "Thống kê lãi/lỗ Tuần-Tháng-Năm theo mã"),
-            ("capital", "Quản lý vốn lãi kép tự động & xem lãi ròng"),
+            ("help", "Xem hướng dẫn sử dụng"),
         ])
     except Exception:
         pass
