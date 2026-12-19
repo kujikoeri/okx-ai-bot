@@ -892,7 +892,7 @@ async def routed_pnl_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
     if not is_authorized(update): return
     try: await update.message.delete()
     except Exception: pass
-    period = context.args[0] if context.args else None
+    period = context.args[0] if context.args else "all"
     report = await asyncio.to_thread(build_pnl_report, period)
     await send_to_topic(report, topic_id=PNL_TOPIC_ID)
 

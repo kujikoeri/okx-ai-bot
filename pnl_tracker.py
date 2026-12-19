@@ -81,7 +81,7 @@ def build_pnl_report(period: str = "all") -> str:
     month_start = now.strftime("%Y-%m-01")
     year_start = now.strftime("%Y-01-01")
 
-    p = period.lower().strip()
+    p = (period or "all").lower().strip()
     title_map = {
         "w": f"📅 **THỐNG KÊ LÃI/LỖ TUẦN NÀY (Từ {week_start[5:]})**",
         "m": f"🗓️ **THỐNG KÊ LÃI/LỖ THÁNG {now.strftime('%m/%Y')}**",
