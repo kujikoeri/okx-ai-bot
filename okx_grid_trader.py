@@ -141,9 +141,9 @@ def start_okx_futures_grid(
     min_sz = float(meta.get("minSz", 1.0))
     min_notional = mid_px * ct_val * min_sz
     if min_notional > 0:
-        max_okx_grids = int((float(sz_usdt) * float(lev) * 0.85) // min_notional)
+        max_okx_grids = int((float(sz_usdt) * float(lev) * 0.60) // min_notional)
         if max_okx_grids < 3:
-            req_usd = round((5 * min_notional) / (float(lev) * 0.85), 2)
+            req_usd = round((5 * min_notional) / (float(lev) * 0.60), 2)
             return False, f"[51340] Vốn chạy lưới {sz_usdt}$ không đủ mở tối thiểu 3 lưới (Sàn yêu cầu ~{req_usd}$)"
         grids = min(int(grids), max_okx_grids)
 

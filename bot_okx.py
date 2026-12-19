@@ -88,7 +88,7 @@ SECTOR_MAP = {
     "XRP": ("🌊 Crypto Thanh khoản lớn", "150$ | Đòn bẩy 3.0x | 🛡️ Chốt biên"),
 
     # 3. Kim loại quý & Cổ phiếu Mỹ tinh chọn (5 mã)
-    "XAU": ("🥇 Vàng Quốc tế", "150$ | Đòn bẩy 10.0x | 🛡️ Chốt biên"),
+    "XAU": ("🥇 Vàng Quốc tế", "150$ | Đòn bẩy 5.0x | 🛡️ Chốt biên"),
     "XAG": ("🥈 Bạc Quốc tế", "150$ | Đòn bẩy 3.0x | 🛡️ Chốt biên"),
     "MSTR": ("₿ Cổ phiếu Kho bạc BTC", "150$ | Đòn bẩy 2.0x | 🛡️ Chốt biên"),
     "COIN": ("🏦 Cổ phiếu Crypto", "150$ | Đòn bẩy 2.0x | 🚀 Trailing"),

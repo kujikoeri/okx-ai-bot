@@ -162,12 +162,12 @@ def _run_strategy_pass(df_1d: pd.DataFrame, df_3d: pd.DataFrame, df_1w: pd.DataF
             if exit_reason != "SL Cứng":
                 eff_high, eff_low = min(row["high"], pos["max_px"]), max(row["low"], pos["min_px"])
                 if eff_high > eff_low:
-                    pos["grid_bonus"] += ((eff_high - eff_low) / cur_close * 100) * 0.22 * (lev / 2.0) * pos.get("grid_eff", 1.0)
+                    pos["grid_bonus"] += ((eff_high - eff_low) / cur_close * 100) * 0.12 * (lev / 2.0) * pos.get("grid_eff", 1.0)
 
             if exit_reason:
                 raw_pct = ((exit_px - pos["entry_px"]) / pos["entry_px"] * 100) if pos["mode"] == "Long Grid" else ((pos["entry_px"] - exit_px) / pos["entry_px"] * 100)
                 total_fee_pct = (0.15 + pos["days"] * 0.07 + pos["trails"] * 0.05) * lev
-                fixed_usd = round(active_grid_cap * (raw_pct * lev * 0.65 + pos["grid_bonus"] - total_fee_pct) / 100.0, 2)
+                fixed_usd = round(active_grid_cap * (raw_pct * lev * 0.55 + pos["grid_bonus"] - total_fee_pct) / 100.0, 2)
                 trades.append({
                     "yr": cur_date[:4], "open": pos["entry_date"][5:], "close": cur_date[5:],
                     "days": pos["days"], "trails": pos["trails"],
