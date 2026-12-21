@@ -215,14 +215,12 @@ def init_db():
                     id INTEGER PRIMARY KEY AUTOINCREMENT, symbol TEXT, mode TEXT,
                     min_px REAL, max_px REAL, grids INTEGER, created_at TEXT, entry_px REAL, status TEXT, algo_id TEXT DEFAULT '')""")
     try:
-        conn.execute("ALTER TABLE active_grids ADD COLUMN entry_px REAL DEFAULT 0.0")
-    except Exception:
-        pass
-    try:
         conn.execute("ALTER TABLE active_grids ADD COLUMN algo_id TEXT DEFAULT ''")
     except Exception:
         pass
+    conn.execute("CREATE TABLE IF NOT EXISTS bot_sl_state (algo_id TEXT PRIMARY KEY, best_sl REAL)")
     conn.commit(); conn.close()
+
 
 init_db()
 
@@ -558,6 +556,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             _, cap_info = get_sector_info(full_sym)
             _, lev = parse_lev_and_cap(cap_info)
             dyn_total, sz_usdt, _, _ = await asyncio.to_thread(get_dynamic_bot_capital, MAX_ACTIVE_BOTS)
+            tp_px, sl_px = 0.0, 0.0
             try:
                 raw_1d, raw_3d, raw_1w = await asyncio.gather(
                     asyncio.to_thread(fetch_okx_data, full_sym, "1D", 120),
@@ -781,19 +780,38 @@ async def daily_health_check(summary_chat_id=None, summary_thread_id=None, silen
             elif mode == "Short Grid" and live_px <= min_px:
                 warns.append(f"🎯 CHẠM ĐÁY BIÊN CHỐT LỜI (`{min_px}`): Đạt mục tiêu lợi nhuận!"); is_tp = True
 
-            if entry_px and entry_px > 0 and algo_id and str(algo_id) not in BE_MOVED_BOTS:
+
+            if entry_px and entry_px > 0 and algo_id:
+                is_trail_sym = sym.split("-")[0].upper() in TRAILING_ASSETS
+                aid_str = str(algo_id)
+                c_sl = sqlite3.connect(DB_FILE)
+                prev_row = c_sl.execute("SELECT best_sl FROM bot_sl_state WHERE algo_id = ?", (aid_str,)).fetchone()
+                prev_best_sl = float(prev_row[0]) if prev_row else None
+
                 if mode == "Long Grid" and live_px >= entry_px + 3.0 * data["atr"]:
-                    be_px = _fmt_px(entry_px)
-                    ok_be, be_msg = await asyncio.to_thread(amend_okx_grid_sl, sym, algo_id, be_px)
-                    if ok_be:
-                        BE_MOVED_BOTS.add(str(algo_id))
-                        warns.append(f"🛡️ **TỰ ĐỘNG KHÓA HÒA VỐN LONG (+3xATR):** {be_msg}!")
+                    target_sl = max(entry_px, live_px - 2.0 * data["atr"]) if is_trail_sym else entry_px
+                    if prev_best_sl is not None:
+                        target_sl = max(target_sl, prev_best_sl)
+                    if prev_best_sl is None or round(target_sl, 8) > round(prev_best_sl, 8):
+                        ok_be, be_msg = await asyncio.to_thread(amend_okx_grid_sl, sym, algo_id, _fmt_px(target_sl))
+                        if ok_be:
+                            c_sl.execute("INSERT OR REPLACE INTO bot_sl_state (algo_id, best_sl) VALUES (?, ?)", (aid_str, float(target_sl)))
+                            c_sl.commit()
+                            tag_sl = "TRAILING KHÓA LÃI" if target_sl > entry_px else "KHÓA HÒA VỐN (+3xATR)"
+                            warns.append(f"🛡️ **TỰ ĐỘNG {tag_sl} LONG:** {be_msg}!")
                 elif mode == "Short Grid" and live_px <= entry_px - 3.0 * data["atr"]:
-                    be_px = _fmt_px(entry_px)
-                    ok_be, be_msg = await asyncio.to_thread(amend_okx_grid_sl, sym, algo_id, be_px)
-                    if ok_be:
-                        BE_MOVED_BOTS.add(str(algo_id))
-                        warns.append(f"🛡️ **TỰ ĐỘNG KHÓA HÒA VỐN SHORT (+3xATR):** {be_msg}!")
+                    target_sl = min(entry_px, live_px + 2.0 * data["atr"]) if is_trail_sym else entry_px
+                    if prev_best_sl is not None:
+                        target_sl = min(target_sl, prev_best_sl)
+                    if prev_best_sl is None or round(target_sl, 8) < round(prev_best_sl, 8):
+                        ok_be, be_msg = await asyncio.to_thread(amend_okx_grid_sl, sym, algo_id, _fmt_px(target_sl))
+                        if ok_be:
+                            c_sl.execute("INSERT OR REPLACE INTO bot_sl_state (algo_id, best_sl) VALUES (?, ?)", (aid_str, float(target_sl)))
+                            c_sl.commit()
+                            tag_sl = "TRAILING KHÓA LÃI" if target_sl < entry_px else "KHÓA HÒA VỐN (+3xATR)"
+                            warns.append(f"🛡️ **TỰ ĐỘNG {tag_sl} SHORT:** {be_msg}!")
+                c_sl.close()
+
 
             if (is_danger or is_tp) and algo_id:
                 ok_stop, stop_note = await asyncio.to_thread(stop_okx_futures_grid, sym, algo_id)

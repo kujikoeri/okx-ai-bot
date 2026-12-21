@@ -162,6 +162,7 @@ def start_okx_futures_grid(
         "stopType": "1"
     }
 
+    step = float(tick_sz) if float(tick_sz) > 0 else 1e-8
     if use_trailing:
         if direction == "long":
             payload["moveUp"] = True
@@ -169,16 +170,18 @@ def start_okx_futures_grid(
             payload["moveDown"] = True
     else:
         if tp_px and float(tp_px) > 0:
+            if direction == "long" and float(tp_px) <= float(max_px):
+                tp_px = float(max_px) + 2 * step
+            elif direction == "short" and float(tp_px) >= float(min_px):
+                tp_px = float(min_px) - 2 * step
             payload["tpTriggerPx"] = _round_tick(float(tp_px), tick_sz)
 
     if sl_px and float(sl_px) > 0:
-        step = float(tick_sz) if float(tick_sz) > 0 else 1e-8
         if direction == "long" and float(sl_px) >= float(min_px):
             sl_px = float(min_px) - 2 * step
         elif direction == "short" and float(sl_px) <= float(max_px):
             sl_px = float(max_px) + 2 * step
         payload["slTriggerPx"] = _round_tick(float(sl_px), tick_sz)
-
 
     body_str = json.dumps(payload)
     try:
