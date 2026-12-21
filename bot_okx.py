@@ -113,7 +113,7 @@ def get_sector_info(symbol: str) -> tuple:
     return SECTOR_MAP.get(base, ("🌐 Tài sản khác", "150$ | Đòn bẩy 2.0x"))
 
 def get_tp_sl_text(mode: str, close: float, atr: float, min_px: float, max_px: float) -> str:
-    dec = 2 if close >= 100 else (3 if close >= 10 else 4)
+    dec = 2 if close >= 100 else (4 if close >= 1 else (6 if close >= 0.01 else 9))
     if mode == "Long Grid":
         return f"TP (Chốt lời): `{round(max_px, dec)}` | SL (Dừng lỗ): `{round(close - 2.0 * atr, dec)}`"
     elif mode == "Short Grid":
