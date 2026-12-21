@@ -74,7 +74,7 @@ def sync_closed_bots_from_okx() -> list:
 
 
 def build_pnl_report(period: str = "all") -> str:
-    """period: 'w' (Tuần), 'm' (Tháng), 'y' (Năm), 'all' (Tất cả)"""
+    """period: 'w' (Tuần), 'm' (Tháng), 'y' (Năm), 'all' (Từ 16/12/2026)"""
     sync_closed_bots_from_okx()
     now = datetime.now(VN_TZ)
     week_start = (now - timedelta(days=now.weekday())).strftime("%Y-%m-%d")
@@ -86,7 +86,7 @@ def build_pnl_report(period: str = "all") -> str:
         "w": f"📅 **THỐNG KÊ LÃI/LỖ TUẦN NÀY (Từ {week_start[5:]})**",
         "m": f"🗓️ **THỐNG KÊ LÃI/LỖ THÁNG {now.strftime('%m/%Y')}**",
         "y": f"🏆 **THỐNG KÊ LÃI/LỖ NĂM {now.strftime('%Y')}**",
-        "all": f"📊 **TỔNG HỢP LÃI/LỖ TUẦN - THÁNG - NĂM ({now.strftime('%d/%m/%Y')})**"
+        "all": f"📊 **TỔNG HỢP LÃI/LỖ TỪ 16/12/2026 ĐẾN {now.strftime('%d/%m/%Y')}**"
     }
     header = title_map.get(p, title_map["all"])
 
@@ -101,7 +101,8 @@ def build_pnl_report(period: str = "all") -> str:
     for sym, pnl, closed_at in rows:
         d_str = closed_at[:10]
         clean_sym = sym.replace("-USDT-SWAP", "")
-        s = stats.setdefault(clean_sym, {"w": 0.0, "m": 0.0, "y": 0.0, "cnt_w": 0, "cnt_m": 0, "cnt_y": 0})
+        s = stats.setdefault(clean_sym, {"w": 0.0, "m": 0.0, "y": 0.0, "all": 0.0, "cnt_w": 0, "cnt_m": 0, "cnt_y": 0, "cnt_all": 0})
+        s["all"] += pnl; s["cnt_all"] += 1
         if d_str >= year_start:
             s["y"] += pnl; s["cnt_y"] += 1
         if d_str >= month_start:
@@ -110,13 +111,13 @@ def build_pnl_report(period: str = "all") -> str:
             s["w"] += pnl; s["cnt_w"] += 1
 
     lines = [header + "\n"]
-    tot_w = tot_m = tot_y = 0.0
-    sort_key = p if p in ("w", "m", "y") else "y"
+    tot_w = tot_m = tot_y = tot_all = 0.0
+    sort_key = p if p in ("w", "m", "y") else "all"
 
     for sym, s in sorted(stats.items(), key=lambda x: x[1][sort_key], reverse=True):
         if p in ("w", "m", "y") and s[f"cnt_{p}"] == 0:
             continue
-        tot_w += s["w"]; tot_m += s["m"]; tot_y += s["y"]
+        tot_w += s["w"]; tot_m += s["m"]; tot_y += s["y"]; tot_all += s["all"]
         val = s[sort_key]
         icon = "🟢" if val >= 0 else "🔴"
 
@@ -127,7 +128,7 @@ def build_pnl_report(period: str = "all") -> str:
         elif p == "y":
             lines.append(f"{icon} **{sym}** ({s['cnt_y']} bot): **`{s['y']:+.2f}$`**")
         else:
-            lines.append(f"{icon} **{sym}** ({s['cnt_y']} bot): T `{s['w']:+.2f}$` | M `{s['m']:+.2f}$` | Y **`{s['y']:+.2f}$`**")
+            lines.append(f"{icon} **{sym}** ({s['cnt_all']} bot): T `{s['w']:+.2f}$` | M `{s['m']:+.2f}$` | Y `{s['y']:+.2f}$` | Tổng **`{s['all']:+.2f}$`**")
 
     if len(lines) == 1:
         return f"{header}\n\n📭 **Chưa có lệnh đóng nào trong kỳ này (Tổng: `0.00$`).**"
@@ -140,8 +141,9 @@ def build_pnl_report(period: str = "all") -> str:
     elif p == "y":
         lines.append(f"💰 **TỔNG NĂM:** **`{tot_y:+.2f}$`**")
     else:
-        lines.append(f"💰 **TỔNG CỘNG:** T `{tot_w:+.2f}$` | M `{tot_m:+.2f}$` | Y **`{tot_y:+.2f}$`**")
+        lines.append(f"💰 **TỔNG CỘNG:** T `{tot_w:+.2f}$` | M `{tot_m:+.2f}$` | Y `{tot_y:+.2f}$` | **Từ 16/12: `{tot_all:+.2f}$`**")
     return "\n".join(lines)
+
 
 async def pnl_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     from bot_okx import ADMIN_IDS

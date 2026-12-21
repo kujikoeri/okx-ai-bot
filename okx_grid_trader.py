@@ -127,11 +127,12 @@ def start_okx_futures_grid(
 
     # 2B. CHẾ ĐỘ TÀI KHOẢN THẬT (OKX_DEMO_MODE=0): Mở Bot Lưới + gắn sẵn TP/SL cứng lên sàn OKX
 
-    # Danh sách 13 mã tối ưu chế độ Trailing Dời biên (đồng bộ 24 mã chuẩn)
+    # Danh sách 9 mã tối ưu chế độ Trailing Dời biên (đồng bộ 23 mã chuẩn)
     TRAILING_SYMBOLS = {
         "BTC-USDT-SWAP", "ETH-USDT-SWAP", "SOL-USDT-SWAP", "DOGE-USDT-SWAP",
         "XLM-USDT-SWAP", "UNI-USDT-SWAP", "AAVE-USDT-SWAP", "PEPE-USDT-SWAP", "COIN-USDT-SWAP"
     }
+
 
     use_trailing = inst_id.upper() in TRAILING_SYMBOLS
 
@@ -141,10 +142,10 @@ def start_okx_futures_grid(
     min_sz = float(meta.get("minSz", 1.0))
     min_notional = mid_px * ct_val * min_sz
     if min_notional > 0:
-        max_okx_grids = int((float(sz_usdt) * float(lev) * 0.60) // min_notional)
+        max_okx_grids = int((float(sz_usdt) * float(lev) * 0.40) // min_notional)
         if max_okx_grids < 3:
-            req_usd = round((5 * min_notional) / (float(lev) * 0.60), 2)
-            return False, f"[51340] Vốn chạy lưới {sz_usdt}$ không đủ mở tối thiểu 3 lưới (Sàn yêu cầu ~{req_usd}$)"
+            req_usd = round((5 * min_notional) / (float(lev) * 0.40), 2)
+            return False, f"[51340] Vốn nạp {sz_usdt}$ không đủ mở tối thiểu 3 lưới (Sàn yêu cầu ~{req_usd}$)"
         grids = min(int(grids), max_okx_grids)
 
     path = "/api/v5/tradingBot/grid/order-algo"

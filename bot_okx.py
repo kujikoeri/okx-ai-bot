@@ -27,7 +27,7 @@ DB_FILE = "okx_ai_grid.db"
 TIMEFRAME = "1D"
 VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 
-# Danh sách 13 mã tự động BẬT Trailing Dời biên dựa trên Backtest tối ưu
+# Danh sách 9 mã tự động BẬT Trailing Dời biên dựa trên Backtest tối ưu
 TRAILING_ASSETS = {
     "BTC", "ETH", "SOL", "DOGE", "XLM", "UNI", "AAVE", "PEPE", "COIN"
 }
@@ -432,8 +432,9 @@ async def _auto_open_grid_bot(full_sym: str, full_mode: str, min_px: float, max_
 
     use_trail = full_sym.split("-")[0].upper() in TRAILING_ASSETS
     ok, algo_res = await asyncio.to_thread(
-        start_okx_futures_grid, full_sym, full_mode, float(min_px), float(max_px), int(grids), sz_usdt, lev, tp_px, sl_px, use_trail
+        start_okx_futures_grid, full_sym, full_mode, float(min_px), float(max_px), int(grids), dyn_total, lev, tp_px, sl_px, use_trail
     )
+
     if not ok:
         return False, f"OKX từ chối: {algo_res}"
 
@@ -578,8 +579,9 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             mode_tag = "🚀 Trailing Dời biên" if use_trail else "🛡️ Chốt cứng tại biên"
 
             ok, algo_res = await asyncio.to_thread(
-                start_okx_futures_grid, full_sym, full_mode, float(min_px), float(max_px), int(grids), sz_usdt, lev, tp_px, sl_px, use_trail
+                start_okx_futures_grid, full_sym, full_mode, float(min_px), float(max_px), int(grids), dyn_total, lev, tp_px, sl_px, use_trail
             )
+
             if not ok:
                 return await query.message.reply_text(f"❌ **OKX từ chối mở Bot `{full_sym}`:**\n`{algo_res}`", parse_mode="Markdown")
 
