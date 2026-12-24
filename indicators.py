@@ -6,7 +6,7 @@ import numpy as np
 OKX_BASE_URL = "https://okx.com"
 MIN_GRID_STEP_PCT = 0.45
 
-# Phân cấp ưu tiên (1: Chủ lực, 2: Bổ trợ/Mỹ, 3: Dự phòng) & Chế độ tối ưu từ Backtest
+# Phân cấp ưu tiên (1: Chủ lực, 2: Bổ trợ/Mỹ, 3: Dự phòng) & Chế độ tối ưu từ Backtest (20 mã tinh gọn)
 ASSET_PROFILE = {
     # CẤP 1: CHỦ LỰC (10 mã)
     "SOL-USDT-SWAP":  {"tier": 1, "mode": "Trailing Dời biên"},
@@ -20,16 +20,13 @@ ASSET_PROFILE = {
     "ADA-USDT-SWAP":  {"tier": 1, "mode": "Chốt cứng tại biên"},
     "TRX-USDT-SWAP":  {"tier": 1, "mode": "Chốt cứng tại biên"},
 
-    # CẤP 2: BỔ TRỢ & CỔ PHIẾU MỸ (10 mã)
+    # CẤP 2: BỔ TRỢ & CỔ PHIẾU MỸ (7 mã)
     "UNI-USDT-SWAP":  {"tier": 2, "mode": "Trailing Dời biên"},
-    "PEPE-USDT-SWAP": {"tier": 2, "mode": "Trailing Dời biên"},
-    "COIN-USDT-SWAP": {"tier": 2, "mode": "Trailing Dời biên"},
     "AVAX-USDT-SWAP": {"tier": 2, "mode": "Chốt cứng tại biên"},
     "SUI-USDT-SWAP":  {"tier": 2, "mode": "Chốt cứng tại biên"},
     "NEAR-USDT-SWAP": {"tier": 2, "mode": "Chốt cứng tại biên"},
     "DOT-USDT-SWAP":  {"tier": 2, "mode": "Chốt cứng tại biên"},
     "XAU-USDT-SWAP":  {"tier": 2, "mode": "Chốt cứng tại biên"},
-    "MSTR-USDT-SWAP": {"tier": 2, "mode": "Chốt cứng tại biên"},
     "NVDA-USDT-SWAP": {"tier": 2, "mode": "Chốt cứng tại biên"},
 
     # CẤP 3: DỰ PHÒNG AN TOÀN (3 mã)
@@ -38,19 +35,15 @@ ASSET_PROFILE = {
     "XAG-USDT-SWAP":  {"tier": 3, "mode": "Chốt cứng tại biên"},
 }
 
-
 def get_asset_profile(inst_id: str) -> dict:
     return ASSET_PROFILE.get(inst_id, {"tier": 3, "mode": "Chốt cứng tại biên"})
-
 
 def _fmt_px(x: float) -> float:
     return round(float(x), 8)
 
-
 def _calc_grids(close: float, min_px: float, max_px: float) -> int:
     span_pct = (max_px - min_px) / close * 100
     return max(10, min(60, int(span_pct / MIN_GRID_STEP_PCT)))
-
 
 def fetch_okx_data(inst_id: str, bar: str = "1D", limit: int = 120) -> pd.DataFrame:
     url = f"{OKX_BASE_URL}/api/v5/market/candles"
@@ -116,7 +109,6 @@ def _calc_tf_stats(df: pd.DataFrame) -> dict:
         "adx": float(adx.iloc[-1]), "prev_adx": float(adx.iloc[-2]),
     }
 
-
 def calculate_indicators(df_1d: pd.DataFrame, df_3d: pd.DataFrame = None, df_1w: pd.DataFrame = None) -> dict:
     d1 = _calc_tf_stats(df_1d)
     d3 = _calc_tf_stats(df_3d) if df_3d is not None and len(df_3d) >= 35 else d1
@@ -140,16 +132,14 @@ def evaluate_grid_signal(data: dict) -> tuple:
     tsi, tsi_sig = d1["tsi"], d1["tsi_sig"]
     hist, prev_hist = d1["hist"], d1["prev_hist"]
 
-    # Khiên chống nến "cột điện" & chống đuổi xa EMA12
     body_size = abs(close - open_px)
     dist_ema12 = abs(close - ema12)
     is_shock_candle = (body_size > 2.2 * atr) or (dist_ema12 > 2.5 * atr)
 
-    # Bộ lọc chân sóng thật: EMA12/25 mới cắt trong 7 phiên & chưa giãn xa (> 0.85 ATR)
     ema_spread_atr = abs(ema12 - ema25) / atr if atr > 0 else 99.0
     is_fresh_wave = d1.get("ema_fresh_cross", False) and (ema_spread_atr <= 0.85)
 
-    # 1. BẮT CHÂN SÓNG SỚM (86đ - Biên 6.0x ATR, Song kiếm TSI + MACD)
+    # 1. BẮT CHÂN SÓNG SỚM (86đ - Chỉ mở khi EMA12/25 mới cắt & chưa giãn xa)
     if not is_shock_candle and is_fresh_wave and 14.0 <= adx <= 18.5 and adx > prev_adx:
         if close > max(ema12, ema25) and pdi > mdi and tsi > tsi_sig and hist > 0 and hist > prev_hist:
             min_px = _fmt_px(min(close - 2.2 * atr, close * 0.965))
@@ -167,7 +157,7 @@ def evaluate_grid_signal(data: dict) -> tuple:
                 f"🔥 Song kiếm động lượng: TSI ({round(tsi,2)}) < Signal ({round(tsi_sig,2)}) & MACD Hist đỏ ({round(hist,4)})"
             ]
 
-    # 2. ĐA KHUNG CHUẨN (85 - 95đ) — Cho phép Breakout, chặn sóng quá xa (>9.0x ATR) & MACD quay đầu 2 nến
+    # 2. ĐA KHUNG CHUẨN (85 - 95đ)
     prev2_hist = float(d1.get("prev2_hist", prev_hist))
     wave_up_atr = (close - d1.get("low_60", close)) / atr if atr > 0 else 0.0
     wave_dn_atr = (d1.get("high_60", close) - close) / atr if atr > 0 else 0.0

@@ -1,47 +1,91 @@
 import os
+import json
 
-FAV_FILE = "favorites.txt"
+FAV_FILE = "okx_favorites.json"
+
 DEFAULT_SYMBOLS = [
-    "BTC-USDT-SWAP", "ETH-USDT-SWAP", "SOL-USDT-SWAP",
-    "XAU-USDT-SWAP", "US500-USDT-SWAP", "NVDA-USDT-SWAP", "META-USDT-SWAP"
+    # 1. Crypto & DeFi Trailing Dời biên (7 mã)
+    "BTC-USDT-SWAP",
+    "ETH-USDT-SWAP",
+    "SOL-USDT-SWAP",
+    "DOGE-USDT-SWAP",
+    "XLM-USDT-SWAP",
+    "UNI-USDT-SWAP",
+    "AAVE-USDT-SWAP",
+
+    # 2. Crypto & Layer-1 Chốt cứng tại biên (10 mã)
+    "AVAX-USDT-SWAP",
+    "BNB-USDT-SWAP",
+    "ADA-USDT-SWAP",
+    "LINK-USDT-SWAP",
+    "TRX-USDT-SWAP",
+    "DOT-USDT-SWAP",
+    "SUI-USDT-SWAP",
+    "NEAR-USDT-SWAP",
+    "SEI-USDT-SWAP",
+    "XRP-USDT-SWAP",
+
+    # 3. Kim loại quý & Cổ phiếu Mỹ tinh chọn (3 mã)
+    "XAU-USDT-SWAP",
+    "XAG-USDT-SWAP",
+    "NVDA-USDT-SWAP",
 ]
 
-def format_sym(raw: str) -> str:
-    s = raw.strip().upper().replace("USDT", "")
-    return s if s.endswith("-USDT-SWAP") else f"{s}-USDT-SWAP"
+def _normalize_sym(raw: str) -> str:
+    s = raw.upper().strip().replace("/", "-")
+    if not s:
+        return ""
+    if s.endswith("-USDT-SWAP"):
+        return s
+    if s.endswith("-USDT"):
+        return f"{s}-SWAP"
+    return f"{s}-USDT-SWAP"
 
 def get_okx_favorites() -> list:
     if not os.path.exists(FAV_FILE):
         save_okx_favorites(DEFAULT_SYMBOLS)
         return list(DEFAULT_SYMBOLS)
-    with open(FAV_FILE, "r", encoding="utf-8") as f:
-        syms = [line.strip().upper() for line in f if line.strip() and not line.startswith("#")]
-    return syms if syms else list(DEFAULT_SYMBOLS)
+    try:
+        with open(FAV_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, list) and data:
+            return data
+    except Exception:
+        pass
+    return list(DEFAULT_SYMBOLS)
 
 def save_okx_favorites(symbols: list):
-    unique_syms = list(dict.fromkeys(symbols))
     with open(FAV_FILE, "w", encoding="utf-8") as f:
-        f.write("\n".join(unique_syms) + "\n")
+        json.dump(symbols, f, ensure_ascii=False, indent=2)
 
-def add_favorites(raw_args: list) -> tuple:
-    current = get_okx_favorites()
+def add_favorites(raw_list) -> tuple:
+    cur = get_okx_favorites()
     added, existed = [], []
-    for raw in raw_args:
-        sym = format_sym(raw)
-        if sym not in current:
-            current.append(sym)
-            added.append(sym)
-        else:
+    for item in raw_list:
+        sym = _normalize_sym(item)
+        if not sym:
+            continue
+        if sym in cur:
             existed.append(sym)
+        else:
+            cur.append(sym)
+            added.append(sym)
     if added:
-        save_okx_favorites(current)
+        save_okx_favorites(cur)
     return added, existed
 
-def remove_favorites(raw_args: list) -> tuple:
-    current = get_okx_favorites()
-    targets = {format_sym(raw) for raw in raw_args}
-    removed = [s for s in current if s in targets]
-    not_found = [t for t in targets if t not in current]
+def remove_favorites(raw_list) -> tuple:
+    cur = get_okx_favorites()
+    removed, not_found = [], []
+    for item in raw_list:
+        sym = _normalize_sym(item)
+        if not sym:
+            continue
+        if sym in cur:
+            cur.remove(sym)
+            removed.append(sym)
+        else:
+            not_found.append(sym)
     if removed:
-        save_okx_favorites([s for s in current if s not in targets])
+        save_okx_favorites(cur)
     return removed, not_found
