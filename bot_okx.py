@@ -38,7 +38,7 @@ def is_authorized(update: Update) -> bool:
     user = update.effective_user
     return bool(user and user.id in ADMIN_IDS)
 
-MAX_ACTIVE_BOTS = 11
+MAX_ACTIVE_BOTS = 10
 MANUAL_ONLY_SYMBOLS = {"BTC-USDT-SWAP", "ETH-USDT-SWAP"}
 
 GROUP_LIMITS = {
