@@ -42,12 +42,15 @@ ASSET_PROFILE = {
 def get_asset_profile(inst_id: str) -> dict:
     return ASSET_PROFILE.get(inst_id, {"tier": 3, "mode": "Chốt cứng tại biên"})
 
+
 def _fmt_px(x: float) -> float:
     return round(float(x), 8)
+
 
 def _calc_grids(close: float, min_px: float, max_px: float) -> int:
     span_pct = (max_px - min_px) / close * 100
     return max(10, min(60, int(span_pct / MIN_GRID_STEP_PCT)))
+
 
 def fetch_okx_data(inst_id: str, bar: str = "1D", limit: int = 120) -> pd.DataFrame:
     url = f"{OKX_BASE_URL}/api/v5/market/candles"
@@ -74,6 +77,11 @@ def _calc_tf_stats(df: pd.DataFrame) -> dict:
     dea = dif.ewm(span=9, adjust=False).mean()
     hist = dif - dea
 
+    # Kiểm tra EMA12 và EMA25 có mới giao cắt trong 7 phiên gần nhất không
+    diff_ema = ema12 - ema25
+    recent_signs = np.sign(diff_ema.tail(7))
+    ema_fresh_cross = bool((recent_signs.max() > 0) and (recent_signs.min() < 0))
+
     # TSI (25, 13, 13) chuẩn OKX
     pc = c.diff()
     double_pc = pc.ewm(span=25, adjust=False).mean().ewm(span=13, adjust=False).mean()
@@ -98,6 +106,7 @@ def _calc_tf_stats(df: pd.DataFrame) -> dict:
         "open": float(o.iloc[-1]), "close": float(c.iloc[-1]), "atr": float(atr14.iloc[-1]),
         "high_60": high_60, "low_60": low_60,
         "ema12": float(ema12.iloc[-1]), "ema25": float(ema25.iloc[-1]),
+        "ema_fresh_cross": ema_fresh_cross,
         "dif": float(dif.iloc[-1]), "dea": float(dea.iloc[-1]),
         "hist": float(hist.iloc[-1]), "prev_hist": float(hist.iloc[-2]),
         "prev2_hist": float(hist.iloc[-3]),
@@ -106,6 +115,7 @@ def _calc_tf_stats(df: pd.DataFrame) -> dict:
         "pdi": float(pdi.iloc[-1]), "mdi": float(mdi.iloc[-1]),
         "adx": float(adx.iloc[-1]), "prev_adx": float(adx.iloc[-2]),
     }
+
 
 def calculate_indicators(df_1d: pd.DataFrame, df_3d: pd.DataFrame = None, df_1w: pd.DataFrame = None) -> dict:
     d1 = _calc_tf_stats(df_1d)
@@ -135,13 +145,17 @@ def evaluate_grid_signal(data: dict) -> tuple:
     dist_ema12 = abs(close - ema12)
     is_shock_candle = (body_size > 2.2 * atr) or (dist_ema12 > 2.5 * atr)
 
+    # Bộ lọc chân sóng thật: EMA12/25 mới cắt trong 7 phiên & chưa giãn xa (> 0.85 ATR)
+    ema_spread_atr = abs(ema12 - ema25) / atr if atr > 0 else 99.0
+    is_fresh_wave = d1.get("ema_fresh_cross", False) and (ema_spread_atr <= 0.85)
+
     # 1. BẮT CHÂN SÓNG SỚM (86đ - Biên 6.0x ATR, Song kiếm TSI + MACD)
-    if not is_shock_candle and 14.0 <= adx <= 18.5 and adx > prev_adx:
+    if not is_shock_candle and is_fresh_wave and 14.0 <= adx <= 18.5 and adx > prev_adx:
         if close > max(ema12, ema25) and pdi > mdi and tsi > tsi_sig and hist > 0 and hist > prev_hist:
             min_px = _fmt_px(min(close - 2.2 * atr, close * 0.965))
             max_px = _fmt_px(max(close + 6.0 * atr, close * 1.045))
             return 86, "Long Grid", min_px, max_px, _calc_grids(close, min_px, max_px), [
-                f"🚀 CHÂN SÓNG SỚM LONG (86đ): ADX ngóc lên ({round(adx,2)}) + Giá vượt EMA12/25",
+                f"🚀 CHÂN SÓNG SỚM LONG (86đ): EMA12/25 mới cắt + ADX ngóc lên ({round(adx,2)})",
                 f"🔥 Song kiếm động lượng: TSI ({round(tsi,2)}) > Signal ({round(tsi_sig,2)}) & MACD Hist xanh ({round(hist,4)})"
             ]
 
@@ -149,7 +163,7 @@ def evaluate_grid_signal(data: dict) -> tuple:
             min_px = _fmt_px(min(close - 6.0 * atr, close * 0.955))
             max_px = _fmt_px(max(close + 2.2 * atr, close * 1.035))
             return 86, "Short Grid", min_px, max_px, _calc_grids(close, min_px, max_px), [
-                f"🚀 CHÂN SÓNG SỚM SHORT (86đ): ADX ngóc lên ({round(adx,2)}) + Giá thủng EMA12/25",
+                f"🚀 CHÂN SÓNG SỚM SHORT (86đ): EMA12/25 mới cắt + ADX ngóc lên ({round(adx,2)})",
                 f"🔥 Song kiếm động lượng: TSI ({round(tsi,2)}) < Signal ({round(tsi_sig,2)}) & MACD Hist đỏ ({round(hist,4)})"
             ]
 
@@ -207,6 +221,8 @@ def evaluate_grid_signal(data: dict) -> tuple:
     reasons = [f"⏸️ Chưa đạt chuẩn mở bot (ADX 1D: {round(adx,1)} | TSI: {round(tsi,2)} | MACD Hist: {round(hist,4)})"]
     if is_shock_candle:
         reasons.append("🛡️ Chặn nến cột điện / đuổi giá xa EMA12.")
+    elif 14.0 <= adx <= 18.5 and not is_fresh_wave:
+        reasons.append("🛡️ Chặn cuối sóng hồi: EMA12/25 đã cắt từ lâu hoặc đã giãn xa.")
     elif adx > 42.0:
         reasons.append(f"🛡️ Chặn quá nhiệt: ADX ({round(adx,1)}) > 42.0.")
     elif wave_up_atr > 9.0 or wave_dn_atr > 9.0:
