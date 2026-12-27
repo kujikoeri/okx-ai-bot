@@ -758,6 +758,10 @@ async def routed_pnl_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
     report = await asyncio.to_thread(build_pnl_report, context.args[0] if context.args else "all")
     await send_to_topic(report, topic_id=PNL_TOPIC_ID)
 
+async def weekly_pnl_report_job():
+    report = await asyncio.to_thread(build_pnl_report)
+    await tg_app.bot.send_message(chat_id=CHAT_ID, message_thread_id=PNL_TOPIC_ID, text=report, parse_mode="Markdown")
+
 async def main():
     keep_alive()
     cmds = [
@@ -792,10 +796,7 @@ async def main():
     scheduler.add_job(scan_market_job, 'cron', hour=7, minute=3)
     scheduler.add_job(daily_health_check, 'cron', hour=7, minute=5)
     scheduler.add_job(daily_health_check, 'cron', minute='1,16,31,46', kwargs={"silent_ok": True})
-    scheduler.add_job(
-        lambda: asyncio.create_task(tg_app.bot.send_message(chat_id=CHAT_ID, message_thread_id=PNL_TOPIC_ID, text=build_pnl_report(), parse_mode="Markdown")),
-        'cron', day_of_week='sun', hour=21, minute=0
-    )
+    scheduler.add_job(weekly_pnl_report_job, 'cron', day_of_week='sun', hour=21, minute=0)
     scheduler.start()
     print("🚀 AI Bot Lưới Đa Khung (13 mã chuẩn LEAN + Quy tắc vào lệnh tối ưu) đã sẵn sàng!", flush=True)
     while True:
