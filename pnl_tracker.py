@@ -1,17 +1,17 @@
 import os
 import asyncio
 import sqlite3
-import requests
 from datetime import datetime, timedelta, timezone
 from telegram import Update
 from telegram.ext import ContextTypes
-from okx_grid_trader import _sign_request, BASE_URL
+from okx_grid_trader import _okx_request
 
 VN_TZ = timezone(timedelta(hours=7))
 DB_FILE = "okx_ai_grid.db"
 GROUP_CHAT_ID = -1005707735939
 PNL_TOPIC_ID = 565  # Topic: THỐNG KÊ TUẦN-THÁNG-NĂM
-START_TRACK_DATE = "2026-12-16 00:00:00"  # Chỉ tính các bot mở mới từ 16/12/2026 trở đi
+START_TRACK_DATE = "2026-12-16 00:00:00"
+INITIAL_PORTFOLIO_CAPITAL = float(os.getenv("INIT_CAPITAL", "1500.0"))
 
 def init_pnl_table():
     conn = sqlite3.connect(DB_FILE)
@@ -24,31 +24,42 @@ def init_pnl_table():
             closed_at TEXT
         )
     """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS equity_guard_state (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            peak_equity REAL,
+            dd_guard_active INTEGER DEFAULT 0
+        )
+    """)
     conn.execute("DELETE FROM trade_history WHERE closed_at < ?", (START_TRACK_DATE,))
     conn.commit()
     conn.close()
 
 def sync_closed_bots_from_okx() -> list:
-    """Kéo lịch sử Bot Lưới thật từ OKX (mở từ 16/12/2026 trở đi) & trả về các bot mới chốt."""
+    """Kéo lịch sử Bot Lưới thật từ OKX (chỉ đồng bộ các algoId thuộc V1) & trả về các bot mới chốt."""
     init_pnl_table()
     api_key = os.getenv("OKX_API_KEY", "").strip()
     if not api_key or os.getenv("OKX_DEMO_MODE", "0").strip() == "1":
         return []
 
-    path = "/api/v5/tradingBot/grid/orders-algo-history?algoOrdType=contract_grid&limit=100"
-    try:
-        res = requests.get(BASE_URL + path, headers=_sign_request("GET", path), timeout=10).json()
-        items = res.get("data") or []
-    except Exception:
+    conn = sqlite3.connect(DB_FILE)
+    v1_ids = {r[0] for r in conn.execute("SELECT algo_id FROM active_grids WHERE algo_id != ''").fetchall()}
+    if not v1_ids:
+        conn.close()
         return []
 
-    conn = sqlite3.connect(DB_FILE)
+    res = _okx_request("GET", "/api/v5/tradingBot/grid/orders-algo-history?algoOrdType=contract_grid&limit=100")
+    if res.get("code") != "0":
+        conn.close()
+        return []
+
+    items = res.get("data") or []
     newly_closed = []
 
     for it in items:
         algo_id = str(it.get("algoId", ""))
         inst_id = it.get("instId", "")
-        if not algo_id or not inst_id:
+        if not algo_id or not inst_id or algo_id not in v1_ids:
             continue
 
         c_time_ms = int(it.get("cTime") or 0)
@@ -71,7 +82,6 @@ def sync_closed_bots_from_okx() -> list:
     conn.commit()
     conn.close()
     return newly_closed
-
 
 def build_pnl_report(period: str = "all") -> str:
     """period: 'w' (Tuần), 'm' (Tháng), 'y' (Năm), 'all' (Từ 16/12/2026)"""
@@ -144,7 +154,6 @@ def build_pnl_report(period: str = "all") -> str:
         lines.append(f"💰 **TỔNG CỘNG:** T `{tot_w:+.2f}$` | M `{tot_m:+.2f}$` | Y `{tot_y:+.2f}$` | **Từ 16/12: `{tot_all:+.2f}$`**")
     return "\n".join(lines)
 
-
 async def pnl_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     from bot_okx import ADMIN_IDS
     user = update.effective_user
@@ -162,27 +171,42 @@ async def pnl_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         parse_mode="Markdown"
     )
 
-REINVEST_RATIO = 0.25  # Mặc định tái đầu tư 25% lãi ròng (giữ 75% an toàn trong ví)
-BASE_BOT_CAPITAL = 150.0
-MAX_BOT_CAPITAL = 2000.0
+REINVEST_RATIO = 0.70  # Mặc định tái đầu tư 70% lãi ròng (giữ 30% an toàn trong ví)
+MAX_BOT_CAPITAL = 5000.0
 
-def get_dynamic_bot_capital(max_bots: int = 6) -> tuple:
-    """Tính vốn động & tự động khóa lãi kép về 0% nếu dính chuỗi 3 lệnh thua liên tiếp."""
+def get_dynamic_bot_capital(max_bots: int = 7) -> tuple:
+    """Tính vốn động 70% lãi kép + khóa 0% khi thua 3 lệnh liên tiếp + Cầu chì Drawdown 15%."""
     sync_closed_bots_from_okx()
     conn = sqlite3.connect(DB_FILE)
     row = conn.execute("SELECT COALESCE(SUM(pnl), 0.0) FROM trade_history").fetchone()
     last3 = conn.execute("SELECT pnl FROM trade_history ORDER BY closed_at DESC LIMIT 3").fetchall()
-    conn.close()
+    g_row = conn.execute("SELECT peak_equity, dd_guard_active FROM equity_guard_state WHERE id = 1").fetchone()
 
     realized_pnl = round(float(row[0] or 0.0), 2)
+    cur_eq = INITIAL_PORTFOLIO_CAPITAL + realized_pnl
+    peak_eq = max(INITIAL_PORTFOLIO_CAPITAL, float(g_row[0]) if g_row else INITIAL_PORTFOLIO_CAPITAL, cur_eq)
+    dd_guard = bool(g_row[1]) if g_row else False
+
+    dd_pct = (peak_eq - cur_eq) / peak_eq if peak_eq > 0 else 0.0
+    if dd_pct >= 0.15:
+        dd_guard = True
+    elif cur_eq >= peak_eq * 0.92:
+        dd_guard = False
+
+    conn.execute("INSERT OR REPLACE INTO equity_guard_state (id, peak_equity, dd_guard_active) VALUES (1, ?, ?)", (peak_eq, int(dd_guard)))
+    conn.commit()
+    conn.close()
+
+    base_cap = round(INITIAL_PORTFOLIO_CAPITAL / max(1, max_bots), 2)
     loss_streak_3 = (len(last3) == 3 and all(float(r[0]) < 0 for r in last3))
-    effective_ratio = 0.0 if loss_streak_3 else REINVEST_RATIO
+    effective_ratio = 0.0 if (loss_streak_3 or dd_guard) else REINVEST_RATIO
+    allowed_bots = 3 if dd_guard else max_bots
 
     if realized_pnl > 0 and effective_ratio > 0:
         bonus_per_bot = (realized_pnl * effective_ratio) / max(1, max_bots)
-        total_cap = min(MAX_BOT_CAPITAL, round(BASE_BOT_CAPITAL + bonus_per_bot, 2))
+        total_cap = min(MAX_BOT_CAPITAL, round(base_cap + bonus_per_bot, 2))
     else:
-        total_cap = BASE_BOT_CAPITAL
+        total_cap = base_cap
 
     grid_cap = round(total_cap * (2.0 / 3.0), 2)
-    return total_cap, grid_cap, realized_pnl, effective_ratio
+    return total_cap, grid_cap, realized_pnl, effective_ratio, allowed_bots, dd_guard

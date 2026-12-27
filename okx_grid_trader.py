@@ -10,6 +10,7 @@ import urllib.error
 from datetime import datetime, timezone
 
 OKX_BASE_URL = "https://www.okx.com"
+_INST_CACHE = {}
 
 
 def _get_okx_creds() -> tuple:
@@ -60,12 +61,25 @@ def _okx_request(method: str, request_path: str, body_dict: dict = None) -> dict
         return {"code": "-1", "msg": str(e)}
 
 
+def _get_contract_specs(inst_id: str) -> tuple:
+    if inst_id in _INST_CACHE:
+        return _INST_CACHE[inst_id]
+    res = _okx_request("GET", f"/api/v5/public/instruments?instType=SWAP&instId={inst_id}")
+    if res.get("code") == "0" and res.get("data"):
+        it = res["data"][0]
+        specs = (float(it.get("ctVal", 1.0)), float(it.get("minSz", 0.01)))
+        _INST_CACHE[inst_id] = specs
+        return specs
+    return 1.0, 0.01
+
+
 def parse_lev_and_cap(cap_advice: str) -> tuple:
     m_cap = re.search(r"(\d+(?:\.\d+)?)\$", cap_advice or "")
     m_lev = re.search(r"(\d+(?:\.\d+)?)x", cap_advice or "")
-    cap = float(m_cap.group(1)) if m_cap else 150.0
-    lev = float(m_lev.group(1)) if m_lev else 2.5
+    cap = float(m_cap.group(1)) if m_cap else 214.0
+    lev = float(m_lev.group(1)) if m_lev else 3.0
     return cap, lev
+
 
 def start_okx_futures_grid(
     inst_id: str,
@@ -91,11 +105,17 @@ def start_okx_futures_grid(
     elif "Short" in mode:
         direction = "short"
 
-    # Phân bổ 80% vốn chạy lưới, 20% dự phòng đệm ký quỹ tránh thanh lý
-    grid_margin = round(float(total_cap) * 0.80, 2)
-    grid_num = max(5, min(60, int(grids)))
+    # Quy tắc vào lệnh mới: Phân bổ 2/3 (67%) chạy lưới, giữ 1/3 (33%) đệm Isolated
+    grid_margin = round(float(total_cap) * (2.0 / 3.0), 2)
+    ct_val, min_sz = _get_contract_specs(inst_id)
+    mid_px = (float(min_px) + float(max_px)) / 2.0
+    min_notional = ct_val * min_sz * mid_px
 
-    # Đặt đòn bẩy Isolated cho cặp giao dịch
+    max_possible = int((grid_margin * lever * 0.88) // min_notional) if min_notional > 0 else int(grids)
+    if max_possible < 4:
+        return False, f"[51340] Vốn lưới {grid_margin}$ chưa đủ mở tối thiểu 4 lưới cho {inst_id}"
+    grid_num = max(4, min(40, int(grids), max_possible))
+
     _okx_request(
         "POST",
         "/api/v5/account/set-leverage",
@@ -108,19 +128,19 @@ def start_okx_futures_grid(
         "maxPx": str(round(float(max_px), 8)),
         "minPx": str(round(float(min_px), 8)),
         "gridNum": str(grid_num),
-        "runType": "1",  # 1: Arithmetic (lưới đều)
+        "runType": "1",
         "direction": direction,
         "lever": str(lever),
         "sz": str(grid_margin),
         "basePos": True if direction in ("long", "short") else False,
     }
 
-    if tp_px and float(tp_px) > 0:
+    # Nhóm Trailing không đặt TP cứng để OKX tự dời biên; nhóm Chốt biên giữ TP tại biên
+    if not use_trail and tp_px and float(tp_px) > 0:
         payload["tpTriggerPx"] = str(round(float(tp_px), 8))
     if sl_px and float(sl_px) > 0:
         payload["slTriggerPx"] = str(round(float(sl_px), 8))
 
-    # Bật/tắt Trailing Dời biên trên OKX theo phân loại tài sản
     if use_trail:
         payload["moveUp"] = "1"
         payload["moveDn"] = "1"
@@ -149,17 +169,22 @@ def stop_okx_futures_grid(inst_id: str, algo_id: str) -> tuple:
             "algoId": str(algo_id),
             "instId": inst_id,
             "algoOrdType": "contract_grid",
-            "stopType": "1",  # 1: Đóng toàn bộ vị thế theo giá thị trường ngay lập tức
+            "stopType": "1",
         }
     ]
     res = _okx_request("POST", "/api/v5/tradingBot/grid/stop-order-algo", payload)
     if res.get("code") == "0":
         return True, "Đã đóng bot & tất toán vị thế thị trường"
 
+    s_code = ""
     err_msg = res.get("msg", "")
     if res.get("data") and isinstance(res["data"], list):
+        s_code = str(res["data"][0].get("sCode", ""))
         err_msg = res["data"][0].get("sMsg") or err_msg
-    return False, err_msg or "Không thể đóng bot trên OKX"
+    if s_code in ("51003", "51400"):
+        return True, f"Bot đã kết thúc trên OKX ({s_code})"
+    return False, (f"[{s_code}] {err_msg}" if s_code else (err_msg or "Không thể đóng bot trên OKX"))
+
 
 def amend_okx_grid_sl(inst_id: str, algo_id: str, new_sl_px: float) -> tuple:
     if not algo_id or str(algo_id).startswith("DEMO_"):
@@ -180,13 +205,14 @@ def amend_okx_grid_sl(inst_id: str, algo_id: str, new_sl_px: float) -> tuple:
     return False, err_msg or "Không thể sửa SL trên OKX"
 
 
-def get_okx_running_bots_pnl() -> dict:
-    result = {}
+def get_okx_running_bots_pnl() -> tuple:
+    """Trả về (ok_api: bool, result: dict) để tránh đánh dấu nhầm CLOSED khi mạng OKX lag."""
     res = _okx_request("GET", "/api/v5/tradingBot/grid/orders-algo-pending?algoOrdType=contract_grid")
-    if res.get("code") != "0" or not res.get("data"):
-        return result
+    if res.get("code") != "0":
+        return False, {}
 
-    for item in res["data"]:
+    result = {}
+    for item in (res.get("data") or []):
         aid = str(item.get("algoId", ""))
         if not aid:
             continue
@@ -195,7 +221,7 @@ def get_okx_running_bots_pnl() -> dict:
             pnl_ratio = float(item.get("pnlRatio") or 0.0) * 100.0
             grid_profit = float(item.get("gridProfit") or 0.0)
             float_profit = float(item.get("floatProfit") or 0.0)
-            lever = float(item.get("lever") or 2.0)
+            lever = float(item.get("lever") or 3.0)
             result[aid] = {
                 "pnl": round(total_pnl, 2),
                 "roi": round(pnl_ratio, 2),
@@ -206,4 +232,4 @@ def get_okx_running_bots_pnl() -> dict:
             }
         except Exception:
             continue
-    return result
+    return True, result

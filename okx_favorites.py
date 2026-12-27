@@ -4,31 +4,22 @@ import json
 FAV_FILE = "okx_favorites.json"
 
 DEFAULT_SYMBOLS = [
-    # 1. Crypto & DeFi Trailing Dời biên (7 mã)
+    # 1. Crypto & DeFi Trailing Dời biên (6 mã)
     "BTC-USDT-SWAP",
     "ETH-USDT-SWAP",
     "SOL-USDT-SWAP",
     "DOGE-USDT-SWAP",
-    "XLM-USDT-SWAP",
     "UNI-USDT-SWAP",
     "AAVE-USDT-SWAP",
 
-    # 2. Crypto & Layer-1 Chốt cứng tại biên (10 mã)
+    # 2. Crypto & Layer-1 Chốt cứng tại biên (7 mã)
     "AVAX-USDT-SWAP",
     "BNB-USDT-SWAP",
-    "ADA-USDT-SWAP",
-    "LINK-USDT-SWAP",
-    "TRX-USDT-SWAP",
     "DOT-USDT-SWAP",
     "SUI-USDT-SWAP",
     "NEAR-USDT-SWAP",
     "SEI-USDT-SWAP",
     "XRP-USDT-SWAP",
-
-    # 3. Kim loại quý & Cổ phiếu Mỹ tinh chọn (3 mã)
-    "XAU-USDT-SWAP",
-    "XAG-USDT-SWAP",
-    "NVDA-USDT-SWAP",
 ]
 
 def _normalize_sym(raw: str) -> str:
