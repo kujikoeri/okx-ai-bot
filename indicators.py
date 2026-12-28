@@ -3,7 +3,7 @@ import requests
 import pandas as pd
 import numpy as np
 
-OKX_BASE_URL = "https://okx.com"
+OKX_BASE_URL = "https://www.okx.com"
 MIN_GRID_STEP_PCT = 0.65
 
 # Phân cấp ưu tiên (1: Chủ lực, 2: DeFi/Meme bổ trợ) & Chế độ tối ưu từ Backtest LEAN (13 mã chuẩn)
@@ -36,9 +36,11 @@ def _calc_grids(close: float, min_px: float, max_px: float) -> int:
     span_pct = (max_px - min_px) / close * 100.0
     return max(8, min(40, int(span_pct / MIN_GRID_STEP_PCT)))
 
-def fetch_okx_data(inst_id: str, bar: str = "1D", limit: int = 120) -> pd.DataFrame:
+def fetch_okx_data(inst_id: str, bar: str = "1Dutc", limit: int = 120) -> pd.DataFrame:
+    bar_map = {"1D": "1Dutc", "3D": "3Dutc", "1W": "1Wutc"}
+    okx_bar = bar_map.get(bar, bar)
     url = f"{OKX_BASE_URL}/api/v5/market/candles"
-    params = {"instId": inst_id, "bar": bar, "limit": str(limit)}
+    params = {"instId": inst_id, "bar": okx_bar, "limit": str(limit)}
     for attempt in range(3):
         try:
             resp = requests.get(url, params=params, timeout=10).json()
@@ -51,7 +53,8 @@ def fetch_okx_data(inst_id: str, bar: str = "1D", limit: int = 120) -> pd.DataFr
                 return pd.DataFrame(rows).sort_values("ts").reset_index(drop=True)
         except Exception:
             time.sleep(0.5 * (attempt + 1))
-    raise ValueError(f"Không lấy được dữ liệu OKX cho {inst_id} ({bar})")
+    raise ValueError(f"Không lấy được dữ liệu OKX cho {inst_id} ({okx_bar})")
+
 def _calc_tf_stats(df: pd.DataFrame) -> dict:
     o, c, h, l = df["open"], df["close"], df["high"], df["low"]
     ema12 = c.ewm(span=12, adjust=False).mean()
