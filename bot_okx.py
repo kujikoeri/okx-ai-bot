@@ -31,6 +31,8 @@ THREAD_REPORT = int(os.environ.get("THREAD_REPORT", 0)) or None
 THREAD_ALERT = int(os.environ.get("THREAD_ALERT", 0)) or None
 
 DB_FILE = "okx_ai_grid.db"
+TRAIL_COUNT = {}      # số lần đã dời khung của từng bot
+MAX_TRAILS = 12
 TIMEFRAME = "1Dutc"
 VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 
@@ -139,7 +141,7 @@ async def sync_to_pinned_message():
                 entry_str = f" | Giá vào: <code>{entry_px}</code>" if entry_px else ""
                 aid_str = f" | OKX: <code>{algo_id}</code>" if algo_id else ""
                 lines.append(f"🔹 <b>#{gid} • {short_sym}</b> ({sec})\n   └ {mode} | Biên: <code>{min_px}</code> ➔ <code>{max_px}</code> ({grids} lưới){entry_str}{aid_str}")
-                raw_data.append({"id": gid, "s": sym, "m": mode, "mn": min_px, "mx": max_px, "g": grids, "t": created_at, "e": entry_px, "aid": algo_id or "", "bsl": sl_map.get(str(algo_id or ""))})
+                raw_data.append({"id": gid, "s": sym, "m": mode, "mn": min_px, "mx": max_px, "g": grids, "t": created_at, "e": entry_px, "aid": algo_id or "", "bsl": sl_map.get(str(algo_id or "")), "tc": TRAIL_COUNT.get(str(algo_id or ""), 0)})
 
         import pnl_tracker
         payload_sync = {
@@ -186,6 +188,8 @@ async def restore_from_pinned_message():
                 for it in items:
                     conn.execute("INSERT INTO active_grids (id, symbol, mode, min_px, max_px, grids, created_at, entry_px, status, algo_id) VALUES (?,?,?,?,?,?,?,?,'RUNNING',?)",
                                  (it["id"], it["s"], it["m"], it["mn"], it["mx"], it["g"], it["t"], it.get("e", 0.0), it.get("aid", "")))
+                    if it.get("aid") and it.get("tc"):
+                        TRAIL_COUNT[str(it["aid"])] = int(it["tc"])
                     if it.get("aid") and it.get("bsl") is not None:
                         conn.execute("INSERT OR REPLACE INTO bot_sl_state (algo_id, best_sl) VALUES (?, ?)", (str(it["aid"]), float(it["bsl"])))
             conn.commit(); conn.close()
@@ -691,8 +695,8 @@ async def daily_health_check(summary_chat_id=None, summary_thread_id=None, silen
                 prev_row = c_sl.execute("SELECT best_sl FROM bot_sl_state WHERE algo_id = ?", (aid_str,)).fetchone()
                 prev_best_sl = float(prev_row[0]) if prev_row else None
 
-                if mode == "Long Grid" and live_px >= entry_px + 2.0 * data["atr"]:
-                    target_sl = max(entry_px, live_px - 1.8 * data["atr"]) if (is_trail_sym and live_px >= entry_px + 3.0 * data["atr"]) else entry_px
+                if mode == "Long Grid" and data["close"] >= entry_px + 2.0 * data["atr"]:
+                    target_sl = max(entry_px, data["close"] - 2.0 * data["atr"]) if (is_trail_sym and data["close"] >= entry_px + 3.0 * data["atr"]) else entry_px
                     if prev_best_sl is not None: target_sl = max(target_sl, prev_best_sl)
                     if prev_best_sl is None or round(target_sl, 8) > round(prev_best_sl, 8):
                         ok_be, be_msg = await asyncio.to_thread(amend_okx_grid_sl, sym, algo_id, _fmt_px(target_sl))
@@ -700,8 +704,8 @@ async def daily_health_check(summary_chat_id=None, summary_thread_id=None, silen
                             c_sl.execute("INSERT OR REPLACE INTO bot_sl_state (algo_id, best_sl) VALUES (?, ?)", (aid_str, float(target_sl)))
                             c_sl.commit(); need_pin_sync = True
                             warns.append(f"🛡️ **TỰ ĐỘNG {'TRAILING KHÓA LÃI' if target_sl > entry_px else 'KHÓA HÒA VỐN (+2xATR)'} LONG:** {be_msg}!")
-                elif mode == "Short Grid" and live_px <= entry_px - 2.0 * data["atr"]:
-                    target_sl = min(entry_px, live_px + 1.8 * data["atr"]) if (is_trail_sym and live_px <= entry_px - 3.0 * data["atr"]) else entry_px
+                elif mode == "Short Grid" and data["close"] <= entry_px - 2.0 * data["atr"]:
+                    target_sl = min(entry_px, data["close"] + 2.0 * data["atr"]) if (is_trail_sym and data["close"] <= entry_px - 3.0 * data["atr"]) else entry_px
                     if prev_best_sl is not None: target_sl = min(target_sl, prev_best_sl)
                     if prev_best_sl is None or round(target_sl, 8) < round(prev_best_sl, 8):
                         ok_be, be_msg = await asyncio.to_thread(amend_okx_grid_sl, sym, algo_id, _fmt_px(target_sl))
@@ -747,9 +751,6 @@ async def daily_health_check(summary_chat_id=None, summary_thread_id=None, silen
         await tg_app.bot.send_message(chat_id=summary_chat_id, message_thread_id=summary_thread_id, text=summary_text, parse_mode="Markdown")
     elif not silent_ok and str(summary_thread_id) != str(THREAD_REPORT):
         await send_to_topic(summary_text, topic_id=THREAD_REPORT)
-TRAIL_COUNT = {}
-MAX_TRAILS = 12
-
 async def trailing_job():
     """Dời khung lưới như backtest: giá vượt biên phía có lãi thì dời 1 bước, SL cách biên mới 4%."""
     conn = sqlite3.connect(DB_FILE)
