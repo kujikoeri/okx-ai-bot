@@ -684,10 +684,6 @@ async def daily_health_check(summary_chat_id=None, summary_thread_id=None, silen
                 warns.append(f"🎯 CHẠM ĐỈNH BIÊN CHỐT LỜI (`{max_px}`)!"); is_tp = True
             elif not is_trail_sym and mode == "Short Grid" and live_px <= min_px:
                 warns.append(f"🎯 CHẠM ĐÁY BIÊN CHỐT LỜI (`{min_px}`)!"); is_tp = True
-            elif has_real_pnl and pct >= 5.0 and mode == "Long Grid" and data["tsi"] < data["tsi_sig"]:
-                warns.append(f"💰 CHỐT LỜI ĐỘNG TSI LONG (+{pct:.1f}%): TSI cắt xuống Signal!"); is_tp = True
-            elif has_real_pnl and pct >= 5.0 and mode == "Short Grid" and data["tsi"] > data["tsi_sig"]:
-                warns.append(f"💰 CHỐT LỜI ĐỘNG TSI SHORT (+{pct:.1f}%): TSI cắt lên Signal!"); is_tp = True
 
             if entry_px and entry_px > 0 and algo_id:
                 aid_str = str(algo_id)
