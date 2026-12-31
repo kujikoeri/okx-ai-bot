@@ -124,13 +124,20 @@ def start_okx_futures_grid(
         m_req = re.search(r"greater than\s+(\d+(?:\.\d+)?)", s_msg)
         if m_req:
             req_margin = round(float(m_req.group(1)) + 2.0, 2)
-            max_allowed = round(float(total_cap) * 0.95, 2)
-            if grid_margin < req_margin <= max_allowed:
+            # Nếu req_margin vượt quá total_cap (150$), tạm mở rồi rút phần ký quỹ dư để tổng vốn đúng 150$
+            if req_margin > grid_margin and req_margin <= float(total_cap) * 1.35:
                 payload["sz"] = str(req_margin)
                 res2 = _okx_request("POST", "/api/v5/tradingBot/grid/order-algo", payload)
                 if res2.get("code") == "0" and res2.get("data"):
                     algo_id2 = res2["data"][0].get("algoId", "")
                     if algo_id2:
+                        excess = round(req_margin - float(total_cap), 2)
+                        if excess > 0:
+                            _okx_request("POST", "/api/v5/tradingBot/grid/margin-balance", {
+                                "algoId": str(algo_id2),
+                                "type": "reduce",
+                                "amt": str(excess),
+                            })
                         return True, str(algo_id2)
                 if res2.get("data") and isinstance(res2["data"], list) and res2["data"][0].get("sMsg"):
                     err_detail = f"[{res2['data'][0].get('sCode', '')}] {res2['data'][0]['sMsg']}"
