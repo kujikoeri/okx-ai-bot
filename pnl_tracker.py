@@ -11,7 +11,7 @@ DB_FILE = "okx_ai_grid.db"
 GROUP_CHAT_ID = -1005707735939
 PNL_TOPIC_ID = 565
 START_TRACK_DATE = "2026-12-16 00:00:00"
-INITIAL_PORTFOLIO_CAPITAL = float(os.getenv("INIT_CAPITAL", "1500.0"))
+INITIAL_PORTFOLIO_CAPITAL = float(os.getenv("INIT_CAPITAL", "1050.0"))
 
 def init_pnl_table():
     conn = sqlite3.connect(DB_FILE)
