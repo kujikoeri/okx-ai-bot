@@ -653,7 +653,7 @@ async def daily_health_check(summary_chat_id=None, summary_thread_id=None, silen
         if not bots: return
 
     dyn_total, _, _, _, _, _ = await asyncio.to_thread(get_dynamic_bot_capital, MAX_ACTIVE_BOTS)
-    total_cap, total_pnl_usd, summary_rows, need_pin_sync = len(bots) * dyn_total, 0.0, [], False
+    total_cap, total_pnl_usd, summary_rows, need_pin_sync = 0.0, 0.0, [], False
     for gid, sym, mode, min_px, max_px, entry_px, created_at, algo_id in bots:
         try:
             raw_1d = await asyncio.to_thread(fetch_okx_data, sym, TIMEFRAME)
@@ -663,11 +663,12 @@ async def daily_health_check(summary_chat_id=None, summary_thread_id=None, silen
             is_trail_sym = sym.split("-")[0].upper() in TRAILING_ASSETS
 
             real_info = live_okx_pnl.get(str(algo_id or "")) if ok_api else None
-            has_real_pnl = bool(real_info)
+            bot_cap = real_info["sz"] if (real_info and real_info.get("sz", 0) > 0) else dyn_total
+            total_cap += bot_cap
             if real_info:
                 usd, pct = real_info["pnl"], real_info["roi"]
                 sign = "+" if usd >= 0 else ""; icon = "🟢" if usd >= 0 else "🔴"
-                pnl_text = f"{icon} **{sign}{usd:.2f}$ ({sign}{pct:.2f}%)** *(OKX Thật {real_info['lever']}x | Lưới: `+{real_info['grid_pnl']:.2f}$` | Vị thế: `{real_info['float_pnl']:+.2f}$`)*"
+                pnl_text = f"{icon} **{sign}{usd:.2f}$ ({sign}{pct:.2f}%)** *(OKX Thật {real_info['lever']}x | Lưới: +{real_info['grid_pnl']:.2f}$ | Vị thế: {real_info['float_pnl']:+.2f}$)*"
             else:
                 usd, pct, _, _, _ = calc_pnl_numbers(sym, mode, entry_px, live_px, data["atr"], created_at)
                 pnl_text = estimate_grid_pnl(sym, mode, entry_px, live_px, data["atr"], created_at)
@@ -725,7 +726,7 @@ async def daily_health_check(summary_chat_id=None, summary_thread_id=None, silen
             detail = "\n".join([f"  {w}" for w in warns]) if warns else "  ✅ Cấu trúc EMA12/25, TSI & DMI khung 1D vẫn an toàn."
             rep = (f"{header} (ID #{gid})\n• Cặp: `{sym}` | {mode} | **{status}**\n"
                    f"• Mở lúc: `{created_at}` | Giá vào: `{entry_px}` ➔ Hiện tại: `{live_px}` ({pos_pct}%)\n"
-                   f"• Tạm tính (Vốn {dyn_total:.0f}$): {pnl_text}\n• Chỉ báo 1D: EMA25 `{data['ema25']}` | TSI `{data['tsi']}`/`{data['tsi_sig']}`\n\nĐánh giá:\n{detail}")
+                   f"• Tạm tính (Vốn {bot_cap:.0f}$): {pnl_text}\n• Chỉ báo 1D: EMA25 `{data['ema25']}` | TSI `{data['tsi']}`/`{data['tsi_sig']}`\n\nĐánh giá:\n{detail}")
             if not silent_ok or any(k in rep for k in ("ĐÃ ĐÓNG", "CẢNH BÁO", "CHẠM", "CHỐT LỜI", "KHÓA", "LỖI", "🛑", "⚠️")):
                 await send_to_topic(rep, topic_id=target_topic, reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(f"🛑 Đóng Bot #{gid} trên OKX", callback_data=f"C|{gid}")]]))
 
@@ -741,7 +742,8 @@ async def daily_health_check(summary_chat_id=None, summary_thread_id=None, silen
     total_pnl_usd = round(total_pnl_usd, 2)
     total_roi = round((total_pnl_usd / total_cap) * 100, 2) if total_cap > 0 else 0.0
     t_sign = "+" if total_pnl_usd >= 0 else ""
-    summary_text = (f"📋 **BẢNG TỔNG HỢP DANH MỤC BOT ({len(bots)} BOT)**\n• Tổng vốn đang chạy: **`{total_cap:,.0f}$`** *({dyn_total:.0f}$/bot)*\n"
+    avg_cap = round(total_cap / len(bots), 0) if bots else dyn_total
+    summary_text = (f"📋 **BẢNG TỔNG HỢP DANH MỤC BOT ({len(bots)} BOT)**\n• Tổng vốn đang chạy: **`{total_cap:,.0f}$`** *(TB {avg_cap:.0f}$/bot)*\n"
                     f"• Tổng Lãi/Lỗ tạm tính: {'💰' if total_pnl_usd >= 0 else '📉'} **`{t_sign}{total_pnl_usd:,.2f}$` (`{t_sign}{total_roi}%`)**\n\n" + "\n".join(summary_rows))
     if summary_chat_id:
         await tg_app.bot.send_message(chat_id=summary_chat_id, message_thread_id=summary_thread_id, text=summary_text, parse_mode="Markdown")

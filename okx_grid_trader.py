@@ -193,6 +193,7 @@ def get_okx_running_bots_pnl() -> tuple:
                 "grid_pnl": round(float(item.get("gridProfit") or 0.0), 2),
                 "float_pnl": round(float(item.get("floatProfit") or 0.0), 2),
                 "lever": float(item.get("lever") or 3.0),
+                "sz": round(float(item.get("sz") or 0.0), 2),
                 "instId": item.get("instId", ""),
             }
         except Exception:
