@@ -66,20 +66,21 @@ def _check_group_quota(new_sym: str, running_syms: set) -> tuple:
     return True, ""
 
 SECTOR_MAP = {
-    "BTC":  ("₿ Crypto Chủ lực", "214$ | Đòn bẩy 3.0x | 🚀 Trailing"),
-    "ETH":  ("💎 Crypto Chủ lực", "214$ | Đòn bẩy 3.0x | 🚀 Trailing"),
-    "SOL":  ("⚡ Crypto Biên độ cao", "214$ | Đòn bẩy 3.0x | 🚀 Trailing"),
-    "DOGE": ("🐕 Crypto Biên độ cao", "214$ | Đòn bẩy 3.0x | 🚀 Trailing"),
-    "UNI":  ("🦄 DeFi Đầu ngành", "214$ | Đòn bẩy 3.0x | 🚀 Trailing"),
-    "AAVE": ("👻 DeFi Lending", "214$ | Đòn bẩy 3.0x | 🚀 Trailing"),
-    "AVAX": ("🔺 Crypto Layer-1", "214$ | Đòn bẩy 3.0x | 🛡️ Chốt biên"),
-    "BNB":  ("🟡 Crypto Hệ sinh thái", "214$ | Đòn bẩy 3.0x | 🛡️ Chốt biên"),
-    "DOT":  ("🟣 Crypto Đa chuỗi", "214$ | Đòn bẩy 3.0x | 🛡️ Chốt biên"),
-    "SUI":  ("💧 Crypto Thế hệ mới", "214$ | Đòn bẩy 3.0x | 🛡️ Chốt biên"),
-    "NEAR": ("🌐 Crypto AI/Layer-1", "214$ | Đòn bẩy 3.0x | 🛡️ Chốt biên"),
-    "SEI":  ("🌊 Crypto Tốc độ cao", "214$ | Đòn bẩy 3.0x | 🛡️ Chốt biên"),
-    "XRP":  ("🌊 Crypto Thanh khoản lớn", "214$ | Đòn bẩy 3.0x | 🛡️ Chốt biên"),
+    "BTC":  ("₿ Crypto Chủ lực", "150$ | Đòn bẩy 3.0x | 🚀 Trailing"),
+    "ETH":  ("💎 Crypto Chủ lực", "150$ | Đòn bẩy 3.0x | 🚀 Trailing"),
+    "SOL":  ("⚡ Crypto Biên độ cao", "150$ | Đòn bẩy 3.0x | 🚀 Trailing"),
+    "DOGE": ("🐕 Crypto Biên độ cao", "150$ | Đòn bẩy 3.0x | 🚀 Trailing"),
+    "UNI":  ("🦄 DeFi Đầu ngành", "150$ | Đòn bẩy 3.0x | 🚀 Trailing"),
+    "AAVE": ("👻 DeFi Lending", "150$ | Đòn bẩy 3.0x | 🚀 Trailing"),
+    "AVAX": ("🔺 Crypto Layer-1", "150$ | Đòn bẩy 3.0x | 🛡️ Chốt biên"),
+    "BNB":  ("🟡 Crypto Hệ sinh thái", "150$ | Đòn bẩy 3.0x | 🛡️ Chốt biên"),
+    "DOT":  ("🟣 Crypto Đa chuỗi", "150$ | Đòn bẩy 3.0x | 🛡️ Chốt biên"),
+    "SUI":  ("💧 Crypto Thế hệ mới", "150$ | Đòn bẩy 3.0x | 🛡️ Chốt biên"),
+    "NEAR": ("🌐 Crypto AI/Layer-1", "150$ | Đòn bẩy 3.0x | 🛡️ Chốt biên"),
+    "SEI":  ("🌊 Crypto Tốc độ cao", "150$ | Đòn bẩy 3.0x | 🛡️ Chốt biên"),
+    "XRP":  ("🌊 Crypto Thanh khoản lớn", "150$ | Đòn bẩy 3.0x | 🛡️ Chốt biên"),
 }
+
 def _fmt_px(x: float) -> float:
     return round(float(x), 8)
 
@@ -98,7 +99,7 @@ def get_live_price(inst_id: str, fallback_px: float = 0.0) -> float:
 
 def get_sector_info(symbol: str) -> tuple:
     base = symbol.replace("-USDT-SWAP", "").upper()
-    return SECTOR_MAP.get(base, ("🌐 Tài sản khác", "214$ | Đòn bẩy 3.0x"))
+    return SECTOR_MAP.get(base, ("🌐 Tài sản khác", "150$ | Đòn bẩy 3.0x"))
 
 def get_tp_sl_text(mode: str, close: float, atr: float, min_px: float, max_px: float, use_trail: bool = False) -> str:
     dec = 2 if close >= 100 else (4 if close >= 1 else (6 if close >= 0.01 else 9))
