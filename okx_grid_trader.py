@@ -114,11 +114,29 @@ def start_okx_futures_grid(
             return True, str(algo_id)
 
     err_detail = res.get("msg", "Lỗi không xác định")
+    s_code, s_msg = "", ""
     if res.get("data") and isinstance(res["data"], list):
-        s_msg, s_code = res["data"][0].get("sMsg", ""), res["data"][0].get("sCode", "")
+        s_msg, s_code = res["data"][0].get("sMsg", ""), str(res["data"][0].get("sCode", ""))
         if s_msg:
             err_detail = f"[{s_code}] {s_msg}"
+
+    if s_code == "51340":
+        m_req = re.search(r"greater than\s+(\d+(?:\.\d+)?)", s_msg)
+        if m_req:
+            req_margin = round(float(m_req.group(1)) + 2.0, 2)
+            max_allowed = round(float(total_cap) * 0.95, 2)
+            if grid_margin < req_margin <= max_allowed:
+                payload["sz"] = str(req_margin)
+                res2 = _okx_request("POST", "/api/v5/tradingBot/grid/order-algo", payload)
+                if res2.get("code") == "0" and res2.get("data"):
+                    algo_id2 = res2["data"][0].get("algoId", "")
+                    if algo_id2:
+                        return True, str(algo_id2)
+                if res2.get("data") and isinstance(res2["data"], list) and res2["data"][0].get("sMsg"):
+                    err_detail = f"[{res2['data'][0].get('sCode', '')}] {res2['data'][0]['sMsg']}"
+
     return False, err_detail
+
 
 def stop_okx_futures_grid(inst_id: str, algo_id: str) -> tuple:
     if not algo_id or str(algo_id).startswith("DEMO_"):
