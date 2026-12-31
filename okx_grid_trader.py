@@ -95,6 +95,13 @@ def start_okx_futures_grid(
         "lever": str(lever), "sz": str(grid_margin),
         "basePos": True if direction in ("long", "short") else False,
     }
+    # OKX bắt SL và TP nằm ngoài khung lưới (lỗi 51348)
+    if direction == "long":
+        if sl_px: sl_px = min(float(sl_px), float(min_px) * 0.998)
+        if tp_px: tp_px = max(float(tp_px), float(max_px) * 1.002)
+    elif direction == "short":
+        if sl_px: sl_px = max(float(sl_px), float(max_px) * 1.002)
+        if tp_px: tp_px = min(float(tp_px), float(min_px) * 0.998)
     if not use_trail and tp_px and float(tp_px) > 0:
         payload["tpTriggerPx"] = str(round(float(tp_px), 8))
     if sl_px and float(sl_px) > 0:
@@ -131,6 +138,13 @@ def stop_okx_futures_grid(inst_id: str, algo_id: str) -> tuple:
 def amend_okx_grid_sl(inst_id: str, algo_id: str, new_sl_px: float) -> tuple:
     if not algo_id or str(algo_id).startswith("DEMO_"):
         return True, f"SL mới `{new_sl_px}` (Demo)"
+    info = _okx_request("GET", f"/api/v5/tradingBot/grid/orders-algo-details?algoOrdType=contract_grid&algoId={algo_id}")
+    if info.get("code") == "0" and info.get("data"):
+        it = info["data"][0]
+        long_side = it.get("direction") == "long"
+        inside = (float(new_sl_px) >= float(it["minPx"])) if long_side else (float(new_sl_px) <= float(it["maxPx"]))
+        if inside:      # sàn không nhận SL trong khung: bot tự canh mức này (SL mềm)
+            return True, f"SL mềm `{new_sl_px}` (bot tự canh, sàn giữ SL dự phòng)"
     payload = {"algoId": str(algo_id), "instId": inst_id, "slTriggerPx": str(round(float(new_sl_px), 8))}
     res = _okx_request("POST", "/api/v5/tradingBot/grid/amend-order-algo", payload)
     if res.get("code") == "0":

@@ -755,7 +755,29 @@ async def trailing_job():
     changed = False
     for gid, sym, mode, algo_id in bots:
         aid = str(algo_id or "")
-        if sym.split("-")[0] not in TRAILING_ASSETS or not aid or aid.startswith("DEMO_"):
+        if not aid or aid.startswith("DEMO_"):
+            continue
+        # SL mềm: mức SL nằm trong khung lưới do bot tự canh
+        try:
+            conn = sqlite3.connect(DB_FILE)
+            row = conn.execute("SELECT best_sl FROM bot_sl_state WHERE algo_id = ?", (aid,)).fetchone()
+            conn.close()
+            if row:
+                px = await asyncio.to_thread(get_live_price, sym, 0.0)
+                if px > 0 and (px <= float(row[0]) if mode == "Long Grid" else px >= float(row[0])):
+                    ok_stop, note = await asyncio.to_thread(stop_okx_futures_grid, sym, aid)
+                    if ok_stop:
+                        conn = sqlite3.connect(DB_FILE)
+                        conn.execute("UPDATE active_grids SET status = 'CLOSED' WHERE id = ?", (gid,))
+                        conn.commit(); conn.close()
+                        changed = True
+                        await send_to_topic(f"🛑 `{sym}` chạm SL `{row[0]}`: {note}", topic_id=THREAD_ALERT)
+                    else:
+                        await send_to_topic(f"🚨 `{sym}` chạm SL nhưng CHƯA đóng được: {note}. Hãy đóng tay!", topic_id=THREAD_ALERT)
+                    continue
+        except Exception as e:
+            print(f"Lỗi SL mềm {sym}: {e}", flush=True)
+        if sym.split("-")[0] not in TRAILING_ASSETS:
             continue
         if TRAIL_COUNT.get(aid, 0) >= MAX_TRAILS:
             continue
