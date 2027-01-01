@@ -85,9 +85,13 @@ def _fmt_px(x: float) -> float:
     return round(float(x), 8)
 
 def get_live_price(inst_id: str, fallback_px: float = 0.0) -> float:
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        "Accept": "application/json",
+    }
     try:
-        url = f"https://okx.com/api/v5/market/ticker?instId={inst_id}"
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        url = f"https://www.okx.com/api/v5/market/ticker?instId={inst_id}"
+        req = urllib.request.Request(url, headers=headers)
         with urllib.request.urlopen(req, timeout=5) as resp:
             res = json.loads(resp.read().decode("utf-8"))
         data = res.get("data") or []
@@ -96,6 +100,7 @@ def get_live_price(inst_id: str, fallback_px: float = 0.0) -> float:
     except Exception as e:
         print(f"Lỗi get_live_price {inst_id}: {e}", flush=True)
     return fallback_px
+
 
 def get_sector_info(symbol: str) -> tuple:
     base = symbol.replace("-USDT-SWAP", "").upper()
